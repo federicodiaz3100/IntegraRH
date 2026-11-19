@@ -1,5 +1,6 @@
 @inherits LayoutComponentBase
 @inject IntegraRH.Web.AppMode Mode
+@inject IConfiguration Config
 
 <div class="d-flex" style="height: 100vh; overflow: hidden;">
 
@@ -7,8 +8,14 @@
     <nav class="d-flex flex-column flex-shrink-0 p-3 bg-dark text-white"
          style="width: 240px; height: 100vh; overflow-y: auto;">
 
+        <!-- Identificador de entorno (solo si IntegraRH:Entorno:Nombre está configurado) -->
+        @if (!string.IsNullOrEmpty(EntornoNombre))
+        {
+            <div class="nf-entorno-banda" style="@EstiloBanda" role="status">@EntornoNombre</div>
+        }
+
         <!-- Logo / título -->
-        <a href="/" class="nf-brand" aria-label="Integra·RH — Inicio">
+        <a href="/" class="nf-brand" style="@EstiloLogo" aria-label="Integra·RH — Inicio">
             <i class="bi bi-diagram-3-fill nf-brand-icon" aria-hidden="true"></i>
             <span class="nf-brand-wordmark"><span class="nf-brand-name">Integra</span><span class="nf-brand-dot">·</span><span class="nf-brand-rh">RH</span></span>
         </a>
@@ -152,3 +159,14 @@
         @Body
     </main>
 </div>
+
+@code {
+    // Entorno: insignia y color de acento del logo. Vacío por defecto (no cambia producción).
+    private string EntornoNombre => Config["IntegraRH:Entorno:Nombre"]?.Trim() ?? "";
+    private string EntornoColor  => Config["IntegraRH:Entorno:ColorAcento"]?.Trim() ?? "";
+
+    private string EstiloBanda => $"background-color: {(string.IsNullOrEmpty(EntornoColor) ? "#6c757d" : EntornoColor)};";
+
+    // Sin color configurado, el logo conserva sus colores originales (ver app.css).
+    private string? EstiloLogo => string.IsNullOrEmpty(EntornoColor) ? null : $"--nf-logo-acento: {EntornoColor};";
+}

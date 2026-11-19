@@ -28,6 +28,7 @@ public class EngineWorker : BackgroundService
     private readonly Orchestrator _orchestrator;
     private readonly ILogger<EngineWorker> _log;
     private readonly int _intervalSeconds;
+    private readonly bool _schedulerHabilitado;
 
     /// <summary>Huecos de ejecución simultánea (§10.6, pieza 3).</summary>
     private readonly SemaphoreSlim _slots;
@@ -51,12 +52,14 @@ public class EngineWorker : BackgroundService
         Orchestrator orchestrator,
         ILogger<EngineWorker> log,
         int schedulerIntervalSeconds = 30,
-        int maxInterfacesEnParalelo = 1)
+        int maxInterfacesEnParalelo = 1,
+        bool schedulerHabilitado = true)
     {
         _repo             = repo;
         _orchestrator     = orchestrator;
         _log              = log;
         _intervalSeconds  = schedulerIntervalSeconds;
+        _schedulerHabilitado = schedulerHabilitado;
         _maxParalelo      = Math.Max(1, maxInterfacesEnParalelo);
         _slots            = new SemaphoreSlim(_maxParalelo);
     }
@@ -74,6 +77,18 @@ public class EngineWorker : BackgroundService
         catch (Exception ex)
         {
             _log.LogCritical(ex, "Error al inicializar el schema SQLite. El servicio no puede continuar.");
+            return;
+        }
+
+        // Scheduler apagado por configuración: no se reclama ni se ejecuta ninguna interfaz.
+        // El proceso sigue vivo hasta el apagado.
+        if (!_schedulerHabilitado)
+        {
+            _log.LogInformation(
+                "Scheduler deshabilitado por configuración (IntegraRH:SchedulerHabilitado=false); no se ejecutarán interfaces.");
+            try { await Task.Delay(Timeout.Infinite, stoppingToken); }
+            catch (OperationCanceledException) { /* apagado */ }
+            _log.LogInformation("IntegraRH Engine detenido.");
             return;
         }
 

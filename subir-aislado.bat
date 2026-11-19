@@ -2,7 +2,7 @@
 setlocal
 REM ============================================================
 REM  IntegraRH - LEVANTAR entorno AISLADO de prueba (Web + Engine)
-REM  Base copia: deploy\engine-alta\integrarh-alta-test.db  (SIN cifrado)
+REM  Base copia: deploy\engine-alta\IntegraRH.db  (SIN cifrado)
 REM  Web:        https://localhost:53020   (HTTP 53021)
 REM  Engine:     consola en ventana aparte
 REM  Requiere que deploy\engine-alta y deploy\web-alta esten construidos
@@ -16,8 +16,13 @@ if errorlevel 1 exit /b 1
 
 set "DOTNET_ENVIRONMENT=Development"
 set "ASPNETCORE_ENVIRONMENT=Development"
-set "IntegraRH__DatabasePath=%REPO%deploy\engine-alta\integrarh-alta-test.db"
+set "IntegraRH__DatabasePath=%REPO%deploy\engine-alta\IntegraRH.db"
 set "IntegraRH__CifradoEnReposo=false"
+REM El scheduler queda activo: el Engine ejecuta las interfaces vencidas. Para apagarlo: cambiar a false.
+set "IntegraRH__SchedulerHabilitado=true"
+REM Identificador visual del entorno de prueba en la Web (insignia de la barra lateral y color del logo).
+set "IntegraRH__Entorno__Nombre=AISLADO - PRUEBA"
+set "IntegraRH__Entorno__ColorAcento=#d97706"
 
 if not exist "%REPO%deploy\engine-alta\IntegraRH.Engine.dll" (
   echo [aislado] AVISO: falta deploy\engine-alta\IntegraRH.Engine.dll.

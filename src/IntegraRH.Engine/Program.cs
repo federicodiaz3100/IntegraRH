@@ -115,12 +115,17 @@ var maxInterfacesEnParalelo = int.Parse(
 var leaseEjecucionSegundos = int.Parse(
     builder.Configuration["IntegraRH:LeaseEjecucionSegundos"] ?? "300");
 
+// Switch del scheduler (default true). Con false el Engine arranca, pero no reclama ni ejecuta
+// interfaces. Lo usa subir-aislado.bat para que el arranque de prueba no dispare integraciones.
+var schedulerHabilitado = builder.Configuration.GetValue<bool?>("IntegraRH:SchedulerHabilitado") ?? true;
+
 builder.Services.AddIntegraRHEngine(
     schedulerIntervalSeconds: intervalSeconds,
     tokenRefreshIntervalSeconds: tokenRefreshInterval,
     tokenRefreshUmbralMinutos: tokenRefreshUmbral,
     maxInterfacesEnParalelo: maxInterfacesEnParalelo,
-    leaseEjecucionSegundos: leaseEjecucionSegundos);
+    leaseEjecucionSegundos: leaseEjecucionSegundos,
+    schedulerHabilitado: schedulerHabilitado);
 
 // ── Transform handlers personalizados ────────────────────────────────────────
 // Registrar aquí los ITransformStep de cada integración:

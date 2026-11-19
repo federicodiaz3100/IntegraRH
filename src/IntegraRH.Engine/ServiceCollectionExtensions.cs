@@ -23,7 +23,8 @@ public static class ServiceCollectionExtensions
         int tokenRefreshIntervalSeconds = 300,
         int tokenRefreshUmbralMinutos = 15,
         int maxInterfacesEnParalelo = 1,
-        int leaseEjecucionSegundos = 300)
+        int leaseEjecucionSegundos = 300,
+        bool schedulerHabilitado = true)
     {
         // ── HTTP Clients con Polly retry + circuit breaker ─────────────────────
 
@@ -88,7 +89,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<Orchestrator>(),
             sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<EngineWorker>>(),
             schedulerIntervalSeconds,
-            maxInterfacesEnParalelo));
+            maxInterfacesEnParalelo,
+            schedulerHabilitado));
 
         services.AddHostedService(sp => sp.GetRequiredService<EngineWorker>());
 

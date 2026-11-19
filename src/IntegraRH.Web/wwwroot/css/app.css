@@ -155,8 +155,9 @@
     line-height: 1.2;
 }
 
+/* --nf-logo-acento lo fija el layout desde IntegraRH:Entorno:ColorAcento. Sin valor, quedan los colores originales. */
 .nf-brand-name {
-    color: #35dcc2;
+    color: var(--nf-logo-acento, #35dcc2);
     font-weight: 700;
     font-style: italic;
     letter-spacing: -.045em;
@@ -164,16 +165,29 @@
 
 .nf-brand-dot {
     padding: 0 .045em;
-    color: #6eecd5;
+    color: var(--nf-logo-acento, #6eecd5);
     font-weight: 900;
 }
 
 .nf-brand-rh {
     padding-right: .08em;
-    color: #b5aa69;
+    color: var(--nf-logo-acento, #b5aa69);
     font-weight: 800;
     font-style: normal;
     letter-spacing: -.025em;
+}
+
+/* Insignia de entorno (IntegraRH:Entorno). El color de fondo llega por style en el layout. */
+.nf-entorno-banda {
+    flex-shrink: 0;
+    margin: -1rem -1rem .75rem;
+    padding: .35rem .5rem;
+    color: #fff;
+    font-size: .8rem;
+    font-weight: 700;
+    letter-spacing: .04em;
+    text-align: center;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, .45);
 }
 
 /* Identificación de la compañía, separada de las opciones de navegación. */
