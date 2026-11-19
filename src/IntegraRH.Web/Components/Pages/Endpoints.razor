@@ -1,0 +1,503 @@
+@page "/endpoints"
+@using IntegraRH.Core.Interfaces
+@using IntegraRH.Core.Models
+@inject IRepository Repo
+
+<PageTitle>Endpoints — IntegraRH</PageTitle>
+<ModoDevGuard />
+
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h1><i class="bi bi-plug me-2 text-success"></i>Endpoints</h1>
+    <button class="btn btn-primary" @onclick="() => Abrir(null)"><i class="bi bi-plus-lg me-1"></i>Nuevo endpoint</button>
+</div>
+
+@if (_loading)
+{
+    <div class="d-flex align-items-center gap-2 text-muted"><div class="spinner-border spinner-border-sm"></div><span>Cargando...</span></div>
+}
+else if (!_endpoints.Any())
+{
+    <p class="text-muted small">No hay endpoints configurados.</p>
+}
+else
+{
+    <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+        <span class="text-muted small me-1"><i class="bi bi-funnel me-1"></i>Filtrar por conexión:</span>
+        <button class="btn btn-sm @(FiltroNinguno ? "btn-primary" : "btn-outline-secondary")"
+                @onclick="QuitarFiltro">Todas</button>
+        @foreach (var g in GruposVisibles)
+        {
+            <button class="btn btn-sm @(Activo(g) ? "btn-primary" : "btn-outline-secondary")"
+                    @onclick="() => Toggle(g)"
+                    title="@(g.Tipo is null ? "Endpoints sin autenticación" : $"Auth #{g.AuthID} ({g.Tipo})")">
+                @g.Etiqueta <span class="@(Activo(g) ? "badge bg-white text-primary" : "badge bg-light text-secondary border") ms-1">@g.Cantidad</span>
+            </button>
+        }
+        @if (Grupos.Count > MaxChips)
+        {
+            <button class="btn btn-sm btn-link text-decoration-none p-0" @onclick="() => _chipsExpandidos = !_chipsExpandidos">
+                @(_chipsExpandidos ? "Ver menos" : $"+{Grupos.Count - (MaxChips - 1)} más")
+            </button>
+        }
+    </div>
+
+    <h5 class="mb-2">Endpoints de datos @ContadorDatos</h5>
+    @if (EndpointsDatos.Any())
+    {
+        var mostrarConn = FiltroNinguno;   // con conexión filtrada la columna es redundante
+        <div class="card border-0 shadow-sm">
+            <div class="card-body p-0">
+                @* Hasta ~980px las columnas se comprimen; por debajo, scroll horizontal *@
+                <div style="overflow-x: auto;">
+                <table class="table table-hover mb-0 align-middle" style="table-layout: fixed; min-width: 980px;">
+                    @Columnas(mostrarConn)
+                    <thead class="table-light"><tr><th>ID</th><th>Sistema</th><th>Nombre</th>@if (mostrarConn) { <th>Conexión</th> }<th>Método</th><th>URL</th><th>Paginación</th><th>Estado</th><th class="text-end">Acciones</th></tr></thead>
+                    <tbody>
+                        @foreach (var e in EndpointsDatos) { @FilaEndpoint(e, mostrarConn) }
+                    </tbody>
+                </table>
+                </div>
+            </div>
+        </div>
+    }
+    else if (FiltroNinguno)
+    {
+        <p class="text-muted small">Sin endpoints en esta categoría.</p>
+    }
+
+    // Con filtro activo, una sección sin coincidencias se oculta (sus endpoints existen,
+    // simplemente pertenecen a otra conexión) para no dar la impresión de que "desaparecieron".
+    @if (EndpointsTenants.Any() || FiltroNinguno)
+    {
+        var mostrarConn = FiltroNinguno;
+        <h5 class="mt-4 mb-2">Endpoints Sincronización Tenants @ContadorTenants</h5>
+        @if (EndpointsTenants.Any())
+        {
+            <div class="card border-0 shadow-sm">
+                <div class="card-body p-0">
+                    <div style="overflow-x: auto;">
+                    <table class="table table-hover mb-0 align-middle" style="table-layout: fixed; min-width: 980px;">
+                        @Columnas(mostrarConn)
+                        <thead class="table-light"><tr><th>ID</th><th>Sistema</th><th>Nombre</th>@if (mostrarConn) { <th>Conexión</th> }<th>Método</th><th>URL</th><th>Paginación</th><th>Estado</th><th class="text-end">Acciones</th></tr></thead>
+                        <tbody>
+                            @foreach (var e in EndpointsTenants) { @FilaEndpoint(e, mostrarConn) }
+                        </tbody>
+                    </table>
+                    </div>
+                </div>
+            </div>
+        }
+        else
+        {
+            <p class="text-muted small">Sin endpoints en esta categoría.</p>
+        }
+    }
+}
+
+@if (_editando is not null)
+{
+    <div class="modal fade show d-block" style="background: rgba(0,0,0,.5);" tabindex="-1">
+        <div class="modal-dialog modal-xl modal-xxl modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">@(_editando.EndpointID != 0 ? $"Editar endpoint #{_editando.EndpointID}" : (_clonando ? "Clonar endpoint (nuevo)" : "Nuevo endpoint"))</h5>
+                    <button type="button" class="btn-close" @onclick="Cancelar"></button>
+                </div>
+                <div class="modal-body">
+                    @if (!string.IsNullOrEmpty(_error)) { <div class="alert alert-danger py-2 small">@_error</div> }
+
+                    <h6 class="text-muted">Básico</h6>
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-4"><label class="form-label small">Sistema origen *</label><input class="form-control form-control-sm" @bind="_editando.SistemaOrigen" /></div>
+                        <div class="col-md-4"><label class="form-label small">Nombre *</label><input class="form-control form-control-sm" @bind="_editando.NombreEndpoint" /></div>
+                        <div class="col-md-4"><label class="form-label small">Autenticación</label>
+                            <select class="form-select form-select-sm" @bind="_editando.AuthID">
+                                <option value="">(ninguna)</option>
+                                @foreach (var a in AuthsActivas) { <option value="@a.AuthID">@a.SistemaOrigen (@a.TipoAuthRaw)</option> }
+                            </select>
+                        </div>
+                        <div class="col-md-5"><label class="form-label small">URL Base *</label><input class="form-control form-control-sm" @bind="_editando.URL_Base" />
+                            @if (_editando.URL_Base?.StartsWith("file://", StringComparison.OrdinalIgnoreCase) == true)
+                            {
+                                <div class="form-text small">Destino archivo (outbound sin API): el payload JSON se escribira en esa carpeta como <code>integrarh_*.json</code>. Por defecto se genera un archivo por payload; con el parámetro <code>PayloadPorLote=true</code> se agrupa todo el lote en un solo archivo (array JSON) y con <code>EnvelopeInformativo=true</code> ese archivo incluye una cabecera <code>meta</code> con los contadores del lote. Restringir la carpeta al consumidor: los archivos se escriben en texto plano.</div>
+                            }
+                            else if (_esSql)
+                            {
+                                <div class="form-text small">Destino base de datos: <code>sqlserver://servidor[\instancia]/basedatos</code>. En Parámetros declare <code>TargetTable</code> (ej: dbo.Empleados). Se ejecuta un UPSERT (MERGE) de una fila por payload según el mapeo de columnas.</div>
+                            }
+                        </div>
+                        <div class="col-md-5"><label class="form-label small">Ruta *</label><input class="form-control form-control-sm" @bind="_editando.RutaEndpoint" /></div>
+                        @if (!_esSql)
+                        {
+                        <div class="col-md-2"><label class="form-label small">Método</label>
+                            <select class="form-select form-select-sm" @bind="_editando.MetodoHTTP">
+                                <option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3"><label class="form-label small">Tipo body</label>
+                            <select class="form-select form-select-sm" @bind="_editando.TipoBody"><option>NONE</option><option>JSON</option><option>FORM</option></select>
+                        </div>
+                        <div class="col-md-9"><label class="form-label small">Body template</label><input class="form-control form-control-sm" @bind="_editando.BodyTemplate" placeholder="{&quot;page&quot;:{{page}},...}" />
+                            <div class="form-text small">
+                                Placeholders: <code>{{startDate}}</code>/<code>{{endDate}}</code> (ayer/hoy yyyyMMdd),
+                                <code>{{startDateTime}}</code>/<code>{{endDateTime}}</code> (yyyyMMddHHmmss),
+                                <code>{{page}}</code>/<code>{{pageSize}}</code>, y
+                                <code>{{collect:&lt;endpointID&gt;:&lt;campo&gt;[@@directiva][|filtro=valor]}}</code> — lista de valores DISTINCT
+                                del último lote de staging de otro endpoint (también funciona en la ruta de la URL).
+                                Filtros admitidos: <code>=</code> <code>!=</code> <code>~=</code> (contiene),
+                                <code>&gt;</code> <code>&gt;=</code> <code>&lt;</code> <code>&lt;=</code> e <code>in</code> (lista por comas).
+                                Directiva de salida <code>@@quote</code>: emite cada valor como literal OData
+                                (<code>'a','b'</code>, con <code>'</code> escapado como <code>''</code>) para
+                                <code>campo in ({{collect:ep:campo@@quote}})</code>. Sin directiva el join es RAW (default).
+                                Un paso de interfaz puede reemplazar este template en
+                                <em>Interfaces → Body override</em> (recomendado para <code>{{collect}}</code>, que es
+                                dependencia del flujo, no del endpoint).
+                            </div>
+                        </div>
+                        <div class="col-md-6"><label class="form-label small">JSONPath nodos de datos</label><input class="form-control form-control-sm" @bind="_editando.JSONPath_NodosDatos" placeholder="$.data / $.Punches / $.d.results" /></div>
+                        }
+                        <div class="col-md-6 d-flex align-items-end">
+                            <div class="form-check"><input class="form-check-input" type="checkbox" @bind="_editando.EsActivo" id="epActivo" /><label class="form-check-label small" for="epActivo">Activo</label></div>
+                            <div class="form-check ms-3" title="Endpoint virtual: no se captura (el motor no lo llama). Sus field mappings definen las columnas del catálogo y la carga es manual. Para dominios de referencia sin API disponible; al aparecer la API, completar URL/auth y desmarcar."><input class="form-check-input" type="checkbox" @bind="_editando.SinApi" id="epSinApi" /><label class="form-check-label small" for="epSinApi">Sin API (virtual)</label></div>
+                        </div>
+                    </div>
+
+                    @if (!_esSql)
+                    {
+                    <h6 class="text-muted">Paginación</h6>
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-3 d-flex align-items-end">
+                            <div class="form-check"><input class="form-check-input" type="checkbox" @bind="_editando.SoportaPaginacion" id="epPag" /><label class="form-check-label small" for="epPag">Soporta paginación</label></div>
+                        </div>
+                        <div class="col-md-3"><label class="form-label small">Tipo</label>
+                            <select class="form-select form-select-sm" @bind="_editando.TipoPaginacionRaw">
+                                <option value="">—</option><option>PAGE_NUMBER</option><option>OFFSET</option><option>CURSOR</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3"><label class="form-label small">Param página</label><input class="form-control form-control-sm" @bind="_editando.NombreParamPagina" placeholder="page / $skip / Page" /></div>
+                        <div class="col-md-3"><label class="form-label small">Param tamaño</label><input class="form-control form-control-sm" @bind="_editando.NombreParamTamano" placeholder="pageSize / $top / PageSize" /></div>
+                        <div class="col-md-2"><label class="form-label small">Tamaño página</label><input type="number" class="form-control form-control-sm" @bind="_editando.TamanoPagina" /></div>
+                        <div class="col-md-2"><label class="form-label small">Página inicial</label><input type="number" class="form-control form-control-sm" @bind="_editando.PaginaInicial" /></div>
+                        <div class="col-md-4"><label class="form-label small">JSONPath total registros</label><input class="form-control form-control-sm" @bind="_editando.JSONPath_TotalRegistros" placeholder="$.quantity / $.d.__count" /></div>
+                        <div class="col-md-4"><label class="form-label small">JSONPath última página</label><input class="form-control form-control-sm" @bind="_editando.JSONPath_EsUltimaPagina" placeholder="$.IsLastPage" /></div>
+                    </div>
+
+                    <h6 class="text-muted d-flex justify-content-between">Headers <button class="btn btn-sm btn-outline-secondary" @onclick="() => _editando.Headers.Add(new())"><i class="bi bi-plus"></i></button></h6>
+                    @foreach (var h in _editando.Headers)
+                    {
+                        <div class="d-flex gap-2 mb-2">
+                            <input class="form-control form-control-sm" placeholder="Nombre" @bind="h.HeaderNombre" style="max-width:240px;" />
+                            <input class="form-control form-control-sm" placeholder="Valor" @bind="h.HeaderValor" />
+                            <button class="btn btn-sm btn-outline-danger" @onclick="() => _editando.Headers.Remove(h)"><i class="bi bi-x"></i></button>
+                        </div>
+                    }
+                    }
+
+                    <h6 class="text-muted d-flex justify-content-between mt-3">Parámetros <button class="btn btn-sm btn-outline-secondary" @onclick="() => _editando.Params.Add(new())"><i class="bi bi-plus"></i></button></h6>
+                    @foreach (var pr in _editando.Params)
+                    {
+                        <div class="d-flex gap-2 mb-2">
+                            <input class="form-control form-control-sm" placeholder="Nombre" @bind="pr.NombreParametro" style="max-width:240px;" />
+                            <input class="form-control form-control-sm" placeholder="Valor" @bind="pr.ValorParametro" />
+                            <button class="btn btn-sm btn-outline-danger" @onclick="() => _editando.Params.Remove(pr)"><i class="bi bi-x"></i></button>
+                        </div>
+                    }
+
+                    @if (!_esSql)
+                    {
+                        <h6 class="text-muted mt-3">Descubrimiento incremental (checkpoint)</h6>
+                        <div class="form-text small mb-2">
+                            El motor arma un <code>$filter=&lt;campo&gt; &lt;operador&gt; &lt;valor&gt;</code> con el watermark
+                            observado en la última corrida <em>COMPLETADA</em> y lo añade a la consulta. El watermark avanza
+                            al <strong>MAX</strong> del campo visto en el lote (no al reloj). En la primera corrida (sin
+                            watermark) no se filtra: trae todo y luego siembra el checkpoint. <strong>Requisito:</strong> el
+                            campo debe estar en <em>Mappings</em> (de ahí se toma su columna de staging) y ser ordenable
+                            (p. ej. <code>lastModifiedDateTime</code>).
+                        </div>
+                        <div class="row g-3 mb-2">
+                            <div class="col-md-2 d-flex align-items-end">
+                                <div class="form-check"><input class="form-check-input" type="checkbox" @bind="_editando.CheckpointHabilitado" id="epCkHabilitado" /><label class="form-check-label small" for="epCkHabilitado">Habilitar</label></div>
+                            </div>
+                            <div class="col-md-4"><label class="form-label small">Campo (de los mappings)</label>
+                                <select class="form-select form-select-sm" @bind="_editando.CheckpointCampo">
+                                    <option value="">— seleccionar —</option>
+                                    @foreach (var campo in _editando.FieldMappings
+                                        .Where(m => m.EsActivo && !string.IsNullOrWhiteSpace(m.NombreCampoDestino))
+                                        .Select(m => m.NombreCampoDestino)
+                                        .Distinct())
+                                    { <option value="@campo">@campo</option> }
+                                </select>
+                            </div>
+                            <div class="col-md-3"><label class="form-label small">Tipo</label>
+                                <select class="form-select form-select-sm" @bind="_editando.CheckpointTipo">
+                                    <option value="datetime">datetime</option><option value="number">number</option><option value="text">text</option>
+                                </select>
+                            </div>
+                            <div class="col-md-3"><label class="form-label small">Operador</label>
+                                <select class="form-select form-select-sm" @bind="_editando.CheckpointOperador">
+                                    <option value="ge">ge (mayor o igual)</option><option value="gt">gt (mayor)</option>
+                                </select>
+                            </div>
+                        </div>
+                    }
+
+                    @if (_esSql)
+                    {
+                        <h6 class="text-muted d-flex justify-content-between mt-3">
+                            Mapeo payload → columna (UPSERT)
+                            <button class="btn btn-sm btn-outline-secondary" @onclick="AgregarColumnMapping"><i class="bi bi-plus"></i></button>
+                        </h6>
+                        <div class="form-text small mb-2">
+                            Una fila por columna destino. <strong>Ruta en el payload</strong> usa puntos para anidar
+                            (ej: <code>idem</code>, <code>datos.nombre</code>). Marque <strong>Clave</strong> en las columnas
+                            que identifican el registro (el MERGE hace <em>UPDATE</em> si coinciden, <em>INSERT</em> si no).
+                            Se requiere al menos una fila con Clave.
+                        </div>
+                        @foreach (var cm in _editando.ColumnMappings)
+                        {
+                            <div class="d-flex gap-2 mb-2 align-items-center">
+                                <input class="form-control form-control-sm" placeholder="Ruta en el payload" @bind="cm.RutaJSON" style="max-width:220px;" />
+                                <input class="form-control form-control-sm" placeholder="Columna" @bind="cm.NombreColumna" style="max-width:180px;" />
+                                <select class="form-select form-select-sm" @bind="cm.TipoDato" style="max-width:120px;">
+                                    <option>TEXT</option><option>INT</option><option>DECIMAL</option><option>DATETIME</option><option>BIT</option>
+                                </select>
+                                <label class="form-check d-flex align-items-center gap-1 mb-0 text-nowrap small">
+                                    <input class="form-check-input" type="checkbox" @bind="cm.EsClave" /> Clave
+                                </label>
+                                <button class="btn btn-sm btn-outline-danger ms-auto" @onclick="() => _editando.ColumnMappings.Remove(cm)"><i class="bi bi-x"></i></button>
+                            </div>
+                        }
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button class="btn btn-secondary btn-sm" @onclick="Cancelar">Cancelar</button>
+                    <button class="btn btn-primary btn-sm" @onclick="Guardar">Guardar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    bool _loading = true;
+    bool _clonando = false;
+    string? _error;
+    List<ConfigEndpoint> _endpoints = new();
+    List<ConfigAuthentication> _auths = new();
+    ConfigEndpoint? _editando;
+
+    // EndpointIDs usados como inbound por algún paso SYNC_TENANTS (clasificación derivada del uso).
+    HashSet<int> _syncTenantIds = new();
+
+    // Filtro por conexión: AuthSel = AuthID seleccionado; _sinConexion = filtrar por endpoints
+    // sin auth. "Todas" es el estado sin ninguno de los dos (AuthSel null por sí solo NO significa
+    // "sin conexión": ese par era el bug que hacía que el chip "Sin conexión" mostrara todo).
+    int? AuthSel;
+    bool _sinConexion;
+    bool FiltroNinguno => AuthSel is null && !_sinConexion;
+
+    // Con muchas conexiones, la fila de chips se colapsa: se muestran los grupos más
+    // poblados (reservando un lugar para "Sin conexión" si existe) detrás de un "+N más".
+    const int MaxChips = 8;
+    bool _chipsExpandidos;
+
+    // Agrupación de endpoints por conexión (AuthID) para el filtro del encabezado.
+    record GrupoConexion(int? AuthID, string Etiqueta, string? Tipo, int Cantidad);
+    List<GrupoConexion> Grupos = new();
+
+    IEnumerable<GrupoConexion> GruposOrdenados =>
+        Grupos.OrderByDescending(g => g.Cantidad).ThenBy(g => g.AuthID ?? int.MaxValue);
+    IEnumerable<GrupoConexion> GruposVisibles =>
+        _chipsExpandidos || Grupos.Count <= MaxChips
+            ? GruposOrdenados
+            : GruposOrdenados.Take(Grupos.Any(g => g.AuthID is null) ? MaxChips - 1 : MaxChips);
+
+    bool Activo(GrupoConexion g) => g.AuthID is null ? _sinConexion : AuthSel == g.AuthID;
+    void Toggle(GrupoConexion g)
+    {
+        if (Activo(g)) { QuitarFiltro(); return; }   // segundo clic alterna a "Todas"
+        AuthSel = g.AuthID;
+        _sinConexion = g.AuthID is null;
+    }
+    void QuitarFiltro() { AuthSel = null; _sinConexion = false; }
+
+    IEnumerable<ConfigEndpoint> Filtrar(IEnumerable<ConfigEndpoint> source) =>
+        FiltroNinguno ? source
+            : _sinConexion ? source.Where(e => e.AuthID is null)
+            : source.Where(e => e.AuthID == AuthSel);
+    IEnumerable<ConfigEndpoint> EndpointsDatos =>
+        Filtrar(_endpoints.Where(e => !_syncTenantIds.Contains(e.EndpointID)));
+    IEnumerable<ConfigEndpoint> EndpointsTenants =>
+        Filtrar(_endpoints.Where(e =>  _syncTenantIds.Contains(e.EndpointID)));
+
+    // Contador "filtrados/total" en los títulos de sección: solo aparece con filtro activo,
+    // para que sea evidente que la lista está acotada por la conexión seleccionada.
+    string? ContadorDatos => ContadorPara(EndpointsDatos, _endpoints.Count(e => !_syncTenantIds.Contains(e.EndpointID)));
+    string? ContadorTenants => ContadorPara(EndpointsTenants, _endpoints.Count(e =>  _syncTenantIds.Contains(e.EndpointID)));
+    string? ContadorPara(IEnumerable<ConfigEndpoint> filtrados, int total)
+    {
+        if (FiltroNinguno) return null;
+        int n = filtrados.Count();
+        return n == total ? "(todos)" : $"({n} de {total})";
+    }
+
+    // Etiqueta legible de la conexión de un endpoint (para la columna "Conexión").
+    string EtiquetaConn(ConfigEndpoint e) =>
+        e.AuthID is null ? "—"
+        : _auths.FirstOrDefault(a => a.AuthID == e.AuthID)?.SistemaOrigen ?? $"Auth #{e.AuthID}";
+
+    // Esquemas de destino outbound (las constantes de FileDestination/SqlServerDestination viven
+    // en el Engine, no referenciable desde Web; aquí solo se reconoce el prefijo para la UI).
+    static bool EsArchivo(ConfigEndpoint e) =>
+        e.URL_Base?.Trim().StartsWith("file://", StringComparison.OrdinalIgnoreCase) == true;
+    static bool EsSql(ConfigEndpoint e) =>
+        e.URL_Base?.Trim().StartsWith("sqlserver://", StringComparison.OrdinalIgnoreCase) == true;
+    bool _esSql => _editando is not null && EsSql(_editando);
+
+    void AgregarColumnMapping() => _editando!.ColumnMappings.Add(new ConfigEndpointColumnMapping
+    {
+        TipoDato = "TEXT", EsActivo = true, Orden = _editando.ColumnMappings.Count + 1
+    });
+
+    void ReconstruirGrupos()
+    {
+        Grupos = _endpoints
+            .GroupBy(e => e.AuthID)
+            .Select(g => new GrupoConexion(
+                g.Key,
+                g.Key is null ? "Sin conexión"
+                    : _auths.FirstOrDefault(a => a.AuthID == g.Key)?.SistemaOrigen ?? $"Auth #{g.Key}",
+                g.Key is null ? null
+                    : _auths.FirstOrDefault(a => a.AuthID == g.Key)?.TipoAuthRaw,
+                g.Count()))
+            .ToList();
+        // Si la conexión seleccionada dejó de existir (se borró o se reasignó), volver a "Todas".
+        if (AuthSel is not null && !Grupos.Any(g => g.AuthID == AuthSel)) QuitarFiltro();
+    }
+
+    // Anchos fijos compartidos por ambas tablas (con table-layout: fixed): las columnas de
+    // "Endpoints de datos" y "Sincronización Tenants" quedan alineadas verticalmente.
+    // Los porcentajes se recalculan para los dos escenarios (con/sin columna Conexión) y
+    // suman 100% en ambos casos.
+    RenderFragment Columnas(bool conConn) => @<colgroup>
+        @if (conConn)
+        {
+            <col style="width:4%;" /><col style="width:10%;" /><col style="width:20%;" /><col style="width:10%;" />
+            <col style="width:7%;" /><col style="width:21%;" /><col style="width:10%;" /><col style="width:7%;" /><col style="width:11%;" />
+        }
+        else
+        {
+            <col style="width:4%;" /><col style="width:11%;" /><col style="width:24%;" />
+            <col style="width:7%;" /><col style="width:25%;" /><col style="width:11%;" /><col style="width:7%;" /><col style="width:11%;" />
+        }
+    </colgroup>;
+
+    // Fila de endpoint reutilizada por ambas secciones: mismas columnas, estilo y acciones.
+    RenderFragment FilaEndpoint(ConfigEndpoint e, bool mostrarConn) =>
+    @<tr class="@(e.EsActivo ? "" : "opacity-50")">
+        <td class="text-muted small">@e.EndpointID</td>
+        <td class="small text-truncate">@e.SistemaOrigen</td>
+        <td class="fw-semibold text-truncate" title="@e.NombreEndpoint">@e.NombreEndpoint</td>
+        @if (mostrarConn)
+        {
+            <td class="small">
+                @if (e.AuthID is null) { <span class="text-muted">—</span> }
+                else { <span class="badge bg-primary-subtle text-primary border border-primary-subtle" title="AuthID @e.AuthID">@EtiquetaConn(e)</span> }
+            </td>
+        }
+        @if (EsSql(e)) { <span class="badge bg-info text-dark border border-info-subtle" title="Destino base de datos (UPSERT)"><i class="bi bi-database me-1"></i>BD</span> }
+        else if (EsArchivo(e)) { <span class="badge bg-secondary border" title="Destino archivo"><i class="bi bi-file-earmark-text me-1"></i>File</span> }
+        else { <span class="badge bg-secondary">@e.MetodoHTTP</span> }
+        <td class="small text-muted text-truncate" title="@(e.URL_Base + e.RutaEndpoint)">@e.URL_Base@e.RutaEndpoint</td>
+        <td class="small">@(EsSql(e) ? "—" : e.SoportaPaginacion ? e.TipoPaginacionRaw : "—")</td>
+        <td>@(e.EsActivo ? (MarkupString)"<span class='badge bg-success'>Activo</span>" : (MarkupString)"<span class='badge bg-secondary'>Inactivo</span>")</td>
+        <td class="text-end text-nowrap">
+            <button class="btn btn-sm btn-outline-secondary me-1" title="Editar" @onclick="() => Abrir(e.EndpointID)"><i class="bi bi-pencil"></i></button>
+            <button class="btn btn-sm btn-outline-primary me-1" title="Clonar" @onclick="() => Clonar(e.EndpointID)"><i class="bi bi-files"></i></button>
+            @if (e.EsActivo) { <button class="btn btn-sm btn-outline-danger" title="Borrar" @onclick="() => Borrar(e.EndpointID)"><i class="bi bi-trash"></i></button> }
+        </td>
+    </tr>;
+
+    protected override async Task OnInitializedAsync() => await Cargar();
+
+    async Task Cargar()
+    {
+        _loading = true;
+        _endpoints = await Repo.GetAllEndpointsAsync();
+        _syncTenantIds = await Repo.GetEndpointIdsSyncTenantsAsync();
+        // Todas las auths para etiquetas/filtros (un endpoint puede apuntar a una inactiva);
+        // el combo del modal solo ofrece las activas.
+        _auths = await Repo.GetAllAuthsAsync();
+        ReconstruirGrupos();
+        _loading = false;
+    }
+
+    IEnumerable<ConfigAuthentication> AuthsActivas => _auths.Where(a => a.EsActivo);
+
+    async Task Abrir(int? id)
+    {
+        _error = null;
+        _clonando = false;
+        _editando = id is null
+            ? new ConfigEndpoint { MetodoHTTP = "GET", TipoBody = "NONE", JSONPath_NodosDatos = "$.data", PaginaInicial = 1, EsActivo = true }
+            : await Repo.GetEndpointByIdAnyAsync(id.Value);
+    }
+
+    // Clona un endpoint: carga el original (con sus headers y params), resetea los IDs a 0
+    // para que al guardar se cree uno NUEVO (INSERT), y sugiere un nombre. NO copia los
+    // FieldMappings (se configuran aparte). El clon queda editable en el modal antes de grabar.
+    async Task Clonar(int id)
+    {
+        _error = null;
+        var original = await Repo.GetEndpointByIdAnyAsync(id);
+        if (original is null) { _error = "No se encontró el endpoint a clonar."; return; }
+
+        original.EndpointID = 0;                       // 0 => INSERT (nuevo endpoint)
+        original.NombreEndpoint = $"{original.NombreEndpoint} (copia)";
+        foreach (var h in original.Headers) h.HeaderID = 0;
+        foreach (var pr in original.Params) pr.ParamID = 0;
+        foreach (var cm in original.ColumnMappings) cm.MappingID = 0;
+
+        _clonando = true;
+        _editando = original;
+    }
+
+    void Cancelar() { _editando = null; _error = null; _clonando = false; }
+
+    async Task Guardar()
+    {
+        if (_editando is null) return;
+        if (string.IsNullOrWhiteSpace(_editando.SistemaOrigen) || string.IsNullOrWhiteSpace(_editando.NombreEndpoint)
+            || string.IsNullOrWhiteSpace(_editando.URL_Base))
+        { _error = "Sistema, nombre y URL base son obligatorios."; return; }
+        // Validación temprana de destinos sqlserver:// (speculativa: el Engine re-valida al despachar).
+        if (_esSql)
+        {
+            if (!_editando.Params.Any(p => string.Equals(p.NombreParametro?.Trim(), "TargetTable", StringComparison.OrdinalIgnoreCase)
+                                           && !string.IsNullOrWhiteSpace(p.ValorParametro)))
+            { _error = "Destino sqlserver://: declare el parámetro TargetTable (ej: dbo.Empleados) en Parámetros."; return; }
+            var utiles = _editando.ColumnMappings.Where(m => !string.IsNullOrWhiteSpace(m.RutaJSON) && !string.IsNullOrWhiteSpace(m.NombreColumna)).ToList();
+            if (utiles.Count == 0)
+            { _error = "Destino sqlserver://: agregue al menos un mapeo payload → columna."; return; }
+            if (!utiles.Any(m => m.EsClave))
+            { _error = "Destino sqlserver://: marque al menos una columna como Clave (identifica el registro en el UPSERT)."; return; }
+        }
+        // Validación del checkpoint: el campo debe estar entre los mappings activos (de ahí se
+        // resuelve la columna de staging para medir el MAX). Normaliza tipo/operador por defecto.
+        if (_editando.CheckpointHabilitado)
+        {
+            if (string.IsNullOrWhiteSpace(_editando.CheckpointCampo))
+            { _error = "Checkpoint habilitado: seleccione el campo (debe ser uno de los mappings del endpoint)."; return; }
+            var mapeado = _editando.FieldMappings.Any(m => m.EsActivo
+                && string.Equals(m.NombreCampoDestino, _editando.CheckpointCampo, StringComparison.OrdinalIgnoreCase));
+            if (!mapeado)
+            { _error = $"Checkpoint: el campo '{_editando.CheckpointCampo}' no está entre los mappings activos del endpoint; configúrelo en Mappings primero."; return; }
+            if (string.IsNullOrWhiteSpace(_editando.CheckpointTipo)) _editando.CheckpointTipo = "datetime";
+            if (string.IsNullOrWhiteSpace(_editando.CheckpointOperador)) _editando.CheckpointOperador = "ge";
+        }
+        try { await Repo.SaveEndpointAsync(_editando); _editando = null; _clonando = false; await Cargar(); }
+        catch (Exception ex) { _error = ex.Message; }
+    }
+
+    async Task Borrar(int id) { await Repo.DeleteEndpointAsync(id); await Cargar(); }
+}

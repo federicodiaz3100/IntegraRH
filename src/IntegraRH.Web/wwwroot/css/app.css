@@ -1,0 +1,203 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   app.css — estilos propios de APIntegrator (Web)
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── Páginas elásticas de grilla ─────────────────────────────────────────────
+   Patrón usado en Logs/Endpoints/Mappings/Transforms/Interfaces/Tenants/Monitor
+   y en el detalle de lote: el encabezado de la página queda arriba con altura
+   propia y la tabla principal ocupa el resto de la ventana, con scroll interno
+   único y la fila de encabezados (thead) siempre visible.
+
+   .nf-page        → contenedor columna; mide AL MENOS la ventana (min-height
+                     100 % sobre <main> de altura fija). En ventanas muy bajas
+                     crece con el contenido y scrollea <main>: todo alcanzable.
+   .nf-fill        → hijo directo de .nf-page que debe estirar (la tarjeta de la
+                     grilla). Los demás hijos no encogen nunca (flex-shrink 0).
+   .nf-grid        → cuerpo de la tarjeta: toma el alto restante y scrollea.
+                     --nf-chrome = px de encabezado propio de la página
+                     (título + filtros); se usa para el tope calculado.          */
+.nf-page {
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+}
+
+.nf-page > :not(.nf-fill) {
+    flex-shrink: 0;
+}
+
+.nf-fill {
+    display: flex;
+    flex-direction: column;
+    flex-grow: 1;
+    min-height: 0;
+}
+
+.nf-grid {
+    flex-grow: 1;
+    overflow: auto;
+    max-height: max(160px, calc(100vh - var(--nf-chrome, 260px)));
+}
+
+.nf-grid > .table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+}
+
+/* ── Campos: valor cargado vs sugerencia ──────────────────────────────────────
+   Bootstrap pinta el placeholder en un gris casi igual al del texto, así que un
+   campo VACÍO con sugerencia ("StagingToJson", "(usa el del endpoint)",
+   "00:00:00") se lee como si tuviera valor. Se distinguen por estilo y tono:
+   el valor cargado usa tinta oscura; la sugerencia va en cursiva y más clara.
+   Aplica a inputs y textareas de toda la app (.form-control). */
+.form-control {
+    color: #1f2328;
+}
+
+.form-control::placeholder {
+    color: #8b929a;
+    font-style: italic;
+    opacity: 1;
+}
+
+/* ── Modales anchos para editores con tablas ─────────────────────────────────
+   modal-xl (1140 px) queda corto en los editores con grillas de muchas columnas
+   (Interfaces → pasos, Endpoints → parámetros/mapeo): selects y campos monospace
+   truncan el texto. .modal-xxl usa casi todo el ancho útil con un tope legible;
+   se combina con modal-xl para que los breakpoints de Bootstrap sigan valiendo
+   por debajo del breakpoint propio. */
+@media (min-width: 768px) {
+    .modal-dialog.modal-xxl {
+        max-width: min(1560px, 96vw);
+        margin-left: auto;
+        margin-right: auto;
+    }
+}
+
+/* ── Paneles dentro de una celda de tabla ────────────────────────────────────
+   El detalle de un paso (LogDetalle) abre un panel dentro de un <td colspan>.
+   Si ese panel contiene una grilla ancha (staging con 50+ campos de mapeo), el
+   contenido participa del cálculo del ancho de la tabla padre y estira toda la
+   página: los renglones del pipeline se separan y el resto se deforma.
+
+   .nf-panel   → corta la contribución al ancho mínimo (width: 0) y recupera el
+                 ancho real de la celda (min-width: 100 %).
+   .nf-scroll-x→ la caja que realmente desborda: hace el scroll horizontal de la
+                 grilla, que es donde debe quedar el esfuerzo de navegación.
+   .nf-pin-col → columna identificadora (#) fija mientras se recorren los campos
+                 en horizontal; sin esto, al scrollear se pierde qué fila es.     */
+.nf-panel {
+    width: 0;
+    min-width: 100%;
+}
+
+.nf-scroll-x {
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.nf-pin-col {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    background: var(--bs-body-bg);
+}
+
+.nf-scroll-x thead .nf-pin-col {
+    background: #dee2e6; /* --bs-light-bg-subtle aprox: el de .table-light */
+}
+
+.table-hover tbody tr:hover .nf-pin-col {
+    background: var(--bs-table-hover-bg);
+}
+
+/* Valores crudos de staging: se cortan con suspensivos y el contenido completo
+   queda en el tooltip. Sin esto, un campo con 400 caracteres de JSON convierte
+   la grilla en un pasillo de 6.000 px imposible de recorrer. */
+.nf-cell-trunc {
+    max-width: 280px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Identidad visual: estilos acotados a la marca del menú lateral. */
+.nf-brand {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: .55rem;
+    padding: .25rem 0;
+    color: #35dcc2;
+    text-decoration: none;
+    font-family: "Trebuchet MS", "Segoe UI", sans-serif;
+}
+
+.nf-brand:focus-visible {
+    outline: 2px solid #35dcc2;
+    outline-offset: 4px;
+    border-radius: 6px;
+}
+
+.nf-brand-icon {
+    flex-shrink: 0;
+    color: #ffb078;
+    font-size: 1.65rem;
+    line-height: 1;
+}
+
+.nf-brand-wordmark {
+    display: inline-flex;
+    align-items: baseline;
+    white-space: nowrap;
+    font-size: 1.65rem;
+    line-height: 1.2;
+}
+
+.nf-brand-name {
+    color: #35dcc2;
+    font-weight: 700;
+    font-style: italic;
+    letter-spacing: -.045em;
+}
+
+.nf-brand-dot {
+    padding: 0 .045em;
+    color: #6eecd5;
+    font-weight: 900;
+}
+
+.nf-brand-rh {
+    padding-right: .08em;
+    color: #b5aa69;
+    font-weight: 800;
+    font-style: normal;
+    letter-spacing: -.025em;
+}
+
+/* Identificación de la compañía, separada de las opciones de navegación. */
+.nf-company-brand {
+    flex-shrink: 0;
+    margin: 1rem -1rem -1rem;
+    padding: .75rem 1rem 1rem;
+    border-top: 1px solid #3b4146;
+    background-color: #041f3c;
+    text-align: center;
+}
+
+.nf-company-caption {
+    display: block;
+    margin-bottom: .375rem;
+    color: #b8c0c8;
+    font-size: .7rem;
+    font-weight: 500;
+}
+
+.nf-company-logo {
+    display: block;
+    width: 120px;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
+}

@@ -1,0 +1,154 @@
+@page "/mantenimiento"
+@using IntegraRH.Core.Interfaces
+@inject IRepository Repo
+
+<PageTitle>Mantenimiento — IntegraRH</PageTitle>
+<ModoDevGuard />
+
+<h1><i class="bi bi-hdd-stack me-2"></i>Mantenimiento</h1>
+
+<div class="alert alert-warning mt-3">
+    <h6 class="alert-heading"><i class="bi bi-exclamation-triangle me-2"></i>Purga de información histórica</h6>
+    <p class="mb-2">
+        Esta acción es <strong>irreversible</strong>: elimina de forma permanente los lotes
+        de ejecución vencidos y sus datos asociados (Staging_GenericData, Log_ExecutionSteps,
+        Log_PaginacionInbound) junto con los payloads de salida ya enviados.
+    </p>
+    <p class="mb-2">
+        <strong>No</strong> se tocan <code>Staging_RecordState</code>, las tablas de configuración
+        <code>Config_*</code> ni el Outbound que todavía no se envió: solo se eliminan los registros
+        de Outbound con estado <code>ENVIADO</code>.
+    </p>
+    <p class="mb-0 small">
+        <i class="bi bi-info-circle me-1"></i>Conviene ejecutarla sin interfaces en curso: el
+        <code>VACUUM</code> necesita bloqueo de escritura sobre el <code>.db</code>, que el Engine
+        comparte.
+    </p>
+</div>
+
+<div class="card border-0 shadow-sm mb-3">
+    <div class="card-body">
+        <div class="row g-3 align-items-end">
+            <div class="col-md-4">
+                <label class="form-label small">Días de retención (se eliminan los lotes más antiguos; <strong>0 = borrar TODO el histórico</strong>)</label>
+                <input type="number" min="0" step="1" class="form-control form-control-sm" @bind="_dias" />
+            </div>
+            <div class="col-md-4">
+                <button class="btn btn-outline-primary"
+                        disabled="@(_dias < 0 || _trabajando)"
+                        @onclick="VistaPreviaAsync">
+                    @if (_trabajando) { <span class="spinner-border spinner-border-sm me-1"></span> }
+                    <i class="bi bi-search me-1"></i>Vista previa
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@if (_preview is not null)
+{
+    @if (_preview.SinDatos)
+    {
+        <div class="alert alert-info"><i class="bi bi-info-circle me-2"></i>No hay lotes vencidos para esa retención.</div>
+    }
+    else
+    {
+        <div class="card border-0 shadow-sm mb-3">
+            <div class="card-body p-0">
+                <table class="table table-sm mb-0 align-middle">
+                    <thead class="table-light"><tr><th>Tabla</th><th class="text-end">Filas a eliminar</th></tr></thead>
+                    <tbody>
+                        <tr><td class="text-muted">Fecha de corte</td><td class="text-end"><code>@_preview.FechaCorte</code></td></tr>
+                        <tr><td>Lotes (Log_ExecutionBatches)</td><td class="text-end fw-semibold">@_preview.LotesAEliminar</td></tr>
+                        <tr><td>Staging_GenericData</td><td class="text-end">@_preview.StagingGenericData</td></tr>
+                        <tr><td>Log_ExecutionSteps</td><td class="text-end">@_preview.LogExecutionSteps</td></tr>
+                        <tr><td>Log_PaginacionInbound</td><td class="text-end">@_preview.LogPaginacionInbound</td></tr>
+                        <tr><td>Log_ReconciliacionDetalle</td><td class="text-end">@_preview.LogReconciliacionDetalle</td></tr>
+                        <tr><td>Log_OutboundDespachos (por lote ejecutor)</td><td class="text-end">@_preview.LogOutboundDespachos</td></tr>
+                        <tr><td>Outbound (ENVIADO)</td><td class="text-end">@_preview.OutboundEnviado</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="card border-0 shadow-sm mb-3">
+            <div class="card-body">
+                <div class="form-check mb-3">
+                    <input class="form-check-input" type="checkbox" id="confirmPurga" @bind="_confirmado" />
+                    <label class="form-check-label" for="confirmPurga">Confirmo que entiendo que esta acción es irreversible</label>
+                </div>
+                <button class="btn btn-danger"
+                        disabled="@(_preview is null || _preview.SinDatos || !_confirmado || _trabajando)"
+                        @onclick="PurgarAsync">
+                    @if (_trabajando) { <span class="spinner-border spinner-border-sm me-1"></span> }
+                    <i class="bi bi-trash me-1"></i>Purgar
+                </button>
+            </div>
+        </div>
+    }
+}
+
+@if (_resultado is not null)
+{
+    @if (_resultado.Ejecutada)
+    {
+        <div class="alert alert-success">
+            <h6 class="alert-heading"><i class="bi bi-check-circle me-2"></i>@_resultado.Mensaje</h6>
+            <ul class="mb-2">
+                <li>Lotes eliminados: <strong>@_resultado.LotesEliminados</strong></li>
+                <li>Staging_GenericData: @_resultado.StagingGenericData</li>
+                <li>Log_ExecutionSteps: @_resultado.LogExecutionSteps</li>
+                <li>Log_PaginacionInbound: @_resultado.LogPaginacionInbound</li>
+                <li>Log_ReconciliacionDetalle: @_resultado.LogReconciliacionDetalle</li>
+                <li>Log_OutboundDespachos: @_resultado.LogOutboundDespachos</li>
+                <li>Outbound (ENVIADO): @_resultado.OutboundEnviado</li>
+            </ul>
+            <p class="mb-0 small">Tamaño del .db tras el VACUUM: <strong>@FormatearMb(_resultado.TamanoDbBytes)</strong></p>
+        </div>
+    }
+    else
+    {
+        <div class="alert alert-warning"><i class="bi bi-exclamation-triangle me-2"></i>@_resultado.Mensaje</div>
+    }
+}
+
+@if (_error is not null)
+{
+    <div class="alert alert-danger"><i class="bi bi-x-octagon me-2"></i>@_error</div>
+}
+
+@code {
+    int _dias = 90;
+    PurgaPreview? _preview;
+    PurgaResultado? _resultado;
+    bool _confirmado;
+    bool _trabajando;
+    string? _error;
+
+    async Task VistaPreviaAsync()
+    {
+        _trabajando = true;
+        _resultado = null;
+        _error = null;
+        _confirmado = false;
+        try { _preview = await Repo.GetPurgaPreviewAsync(_dias); }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _trabajando = false; }
+    }
+
+    async Task PurgarAsync()
+    {
+        _trabajando = true;
+        _error = null;
+        try
+        {
+            _resultado = await Repo.PurgarHistoricoAsync(_dias);
+            _preview = null;
+            _confirmado = false;
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _trabajando = false; }
+    }
+
+    static string FormatearMb(long bytes) => $"{bytes / 1024d / 1024d:0.00} MB";
+}

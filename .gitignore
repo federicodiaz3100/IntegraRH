@@ -1,0 +1,79 @@
+# ── Build artifacts .NET ──────────────────────────────────────────────
+bin/
+obj/
+publish/
+*.user
+# Salidas de compilación/deploys locales (instancia dedicada de prueba)
+buildcheck/
+deploy/
+/sandbox/webbuildcheck/
+/sandbox/webbuildcheck_ret/
+/tests/**/TestResults/
+
+# ── Visual Studio ─────────────────────────────────────────────────────
+.vs/
+
+# ── Publicaciones / paquetes de distribución ──────────────────────────
+*.zip
+IntegraRH-LITE.zip.*
+
+# ── Bases de datos locales (datos reales / credenciales) ──────────────
+# El schema vive en database/*.sql; los .db son locales y NO se versionan.
+*.db
+*.db-shm
+*.db-wal
+*.bak
+
+# ── Secretos y llaves de cifrado (NUNCA versionar) ────────────────────
+# key.dat: passphrase SQLCipher protegida con DPAPI (por máquina del cliente).
+# secrets.*: archivo de provisión de credenciales (se consume y borra en el 1er arranque).
+key.dat
+secrets.json
+secrets.enc
+secrets.*.json
+*.p12
+*.pfx
+
+# ── Logs / temporales ─────────────────────────────────────────────────
+*.log
+smoke.txt
+# Temporales de diagnóstico generados en la raíz durante sesiones de trabajo.
+/*.txt
+# Salidas de las instancias dedicadas de prueba (Engine/Web lanzados a mano).
+sandbox/*.out
+sandbox/*.err
+# Capturas de ensayos: datos locales, nunca fuentes de configuración.
+/sandbox/ensayo-maestros-[0-9]*/captura-*.json
+/sandbox/maestros-[0-9]*/endpoint-*.json
+/sandbox/maestros-[0-9]*/nacionalidades-completo.json
+/sandbox/f3-[0-9]*/nacionalidades-pagina-*.json
+/sandbox/f3-[0-9]*/resultado.json
+# Restos identificados de generación y particionado de commits.
+/sandbox/_gen_sqlite.txt
+/sandbox/_gen_sqlserver.txt
+/sandbox/ac34.txt
+/sandbox/fields34.txt
+/sandbox/msgA.txt
+/sandbox/msgB.txt
+/sandbox/msgC.txt
+/sandbox/f25-hunks.txt
+/sandbox/f25-selected.patch
+/sandbox/f25-source.diff
+/sandbox/f25-tests.diff
+/sandbox/f25.index
+/sandbox/split_*.patch
+# Los scripts .sql/.ps1/.mjs/.cs y f25-selection.json siguen visibles.
+
+# ── Documentos generados (se regeneran del Markdown fuente) ───────────
+# Los .md en docs/ son la fuente versionable; los .docx/.pdf se derivan.
+*.docx
+*.pdf
+
+# ── Artefactos de workflows del agente (diseño/plan/reviews internos) ──
+# Documentación de proceso generada por los agentes; no es parte del producto.
+.agents/
+.worktrees/
+/.qoder/plans/
+
+# Reglas IntegraRH
+datos-locales/

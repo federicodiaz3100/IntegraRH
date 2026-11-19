@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>IntegraRH — Integration Manager</title>
+    <base href="/" />
+
+    <!-- Assets locales (wwwroot/vendor): la app NO depende de internet/CDN para verse bien
+         (necesario en clientes on-premise sin salida a internet). -->
+    <!-- Bootstrap 5 -->
+    <link href="vendor/bootstrap.min.css" rel="stylesheet" />
+    <!-- Bootstrap Icons -->
+    <link href="vendor/bootstrap-icons.min.css" rel="stylesheet" />
+    <!-- Blazor Bootstrap (static web assets del paquete NuGet) -->
+    <link href="_content/Blazor.Bootstrap/blazor.bootstrap.css" rel="stylesheet" />
+    <!-- Estilos propios -->
+    <link rel="stylesheet" href="css/app.css?v=blatorh-1" />
+</head>
+<body>
+    <Routes @rendermode="InteractiveServer" />
+
+    <script src="vendor/bootstrap.bundle.min.js"></script>
+    <script src="_content/Blazor.Bootstrap/blazor.bootstrap.js"></script>
+    <script src="js/integrarh-interop.js"></script>
+    <script src="_framework/blazor.server.js"></script>
+</body>
+</html>

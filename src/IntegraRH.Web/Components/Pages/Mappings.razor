@@ -1,0 +1,417 @@
+@page "/mappings"
+@using System.Diagnostics
+@using System.Text.Json
+@using IntegraRH.Core.Interfaces
+@using IntegraRH.Core.Models
+@inject IRepository Repo
+@inject IConfiguration Config
+
+<PageTitle>Mappings — IntegraRH</PageTitle>
+<ModoDevGuard />
+
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h1><i class="bi bi-arrow-left-right me-2 text-primary"></i>Field Mappings</h1>
+</div>
+
+<div class="card border-0 shadow-sm mb-3">
+    <div class="card-body d-flex flex-wrap gap-3 align-items-end">
+        <div>
+            <label class="form-label small text-muted mb-1">Endpoint</label>
+            <select class="form-select form-select-sm" @bind="_endpointSel" @bind:after="OnEndpointChanged" style="min-width:320px;">
+                <option value="0">(seleccionar endpoint)</option>
+                @foreach (var e in _endpoints) { <option value="@e.EndpointID">@e.SistemaOrigen — @e.NombreEndpoint (#@e.EndpointID)</option> }
+            </select>
+        </div>
+        @if (_endpointSel > 0)
+        {
+            <div>
+                <label class="form-label small text-muted mb-1">Tenant (opcional)</label>
+                <input class="form-control form-control-sm" @bind="_tenantInput" placeholder="X-Tenant-Id" style="width:140px;" />
+            </div>
+            <button class="btn btn-sm btn-outline-primary" @onclick="AgregarCampo"><i class="bi bi-plus me-1"></i>Agregar campo</button>
+            <button class="btn btn-sm btn-success" @onclick="Guardar"><i class="bi bi-save me-1"></i>Guardar</button>
+            <button class="btn btn-sm btn-outline-warning" @onclick="EjecutarAutoconfig" disabled="@_autoRunning">
+                <i class="bi bi-magic me-1"></i>@(_autoRunning ? "Ejecutando..." : "Auto-configurar desde API")
+            </button>
+            <button class="btn btn-sm btn-outline-info" @onclick="DetectarCampos" disabled="@(_fieldsRunning || _autoRunning)"
+                    title="Llama a la API y lista los campos disponibles SIN guardar nada, para que elijas cuáles mapear.">
+                <i class="bi bi-search me-1"></i>@(_fieldsRunning ? "Detectando..." : "Detectar campos")
+            </button>
+        }
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(_msg)) { <div class="alert @_msgClass border-0 shadow-sm py-2 small">@_msg</div> }
+
+@if (_endpointSel > 0 && _mappings.Any() && !_mappings.Any(m => m.EsClaveNegocio))
+{
+    <div class="alert alert-warning border-0 shadow-sm py-2 small d-flex align-items-center gap-2">
+        <i class="bi bi-exclamation-triangle-fill"></i>
+        <span>
+            Este endpoint no tiene ninguna <strong>Clave de negocio</strong> definida. Es obligatoria
+            si vas a usar <strong>Modo incremental</strong> en una interfaz (identifica cada registro
+            para detectar novedades). Marcá la casilla "Clave neg." en el campo identificador único.
+        </span>
+    </div>
+}
+
+@if (_endpointSel > 0)
+{
+    <div class="card border-0 shadow-sm">
+        <div class="card-body p-0">
+            <table class="table table-sm table-hover mb-0 align-middle">
+                <thead class="table-light">
+                    <tr><th style="width:40px;">#</th><th>JSON Path</th><th>Columna</th><th>Tipo</th><th>Nombre campo</th><th class="text-center">Clave neg.</th><th class="text-center">Activo</th><th></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var m in _mappings)
+                    {
+                        <tr class="@(m.EsClaveNegocio ? "table-primary" : "")">
+                            <td class="text-muted small">
+                                @(_mappings.IndexOf(m) + 1)
+                                @if (m.EsClaveNegocio) { <i class="bi bi-key-fill text-primary ms-1" title="Clave de negocio"></i> }
+                            </td>
+                            <td><input class="form-control form-control-sm" @bind="m.JSON_Path" placeholder="$.campo" /></td>
+                            <td><input class="form-control form-control-sm" @bind="m.ColumnaStaging" placeholder="Value001" style="max-width:120px;" /></td>
+                            <td>
+                                <select class="form-select form-select-sm" @bind="m.TipoDato" style="max-width:120px;">
+                                    <option>TEXT</option><option>INTEGER</option><option>DECIMAL</option><option>BOOLEAN</option>
+                                </select>
+                            </td>
+                            <td><input class="form-control form-control-sm" @bind="m.NombreCampoDestino" /></td>
+                            <td class="text-center"><input type="checkbox" class="form-check-input" @bind="m.EsClaveNegocio" /></td>
+                            <td class="text-center"><input type="checkbox" class="form-check-input" @bind="m.EsActivo" /></td>
+                            <td><button class="btn btn-sm btn-outline-danger" @onclick="() => _mappings.Remove(m)"><i class="bi bi-x"></i></button></td>
+                        </tr>
+                    }
+                    @if (!_mappings.Any())
+                    {
+                        <tr><td colspan="8" class="text-muted text-center p-3">Sin mappings. Agregá campos manualmente o usá "Auto-configurar desde API".</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+    @if (_campos.Any())
+    {
+        <div class="card border-0 shadow-sm mt-3">
+            <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <span class="small fw-semibold">
+                    <i class="bi bi-list-check me-1 text-info"></i>Campos descubiertos en la API (@_campos.Count)
+                    <span class="text-muted fw-normal">— elegí cuáles mapear (no se guardó nada aún)</span>
+                </span>
+                <span class="d-flex gap-2">
+                    <button class="btn btn-sm btn-outline-primary" @onclick="AgregarSeleccionados" disabled="@(_selCampos.Count == 0)">
+                        <i class="bi bi-plus-square me-1"></i>Agregar seleccionados (@_selCampos.Count)
+                    </button>
+                    <button class="btn btn-sm btn-outline-secondary" @onclick="AgregarTodos"><i class="bi bi-plus-lg me-1"></i>Agregar todos</button>
+                </span>
+            </div>
+            <ul class="list-group list-group-flush" style="max-height:340px; overflow-y:auto;">
+                @foreach (var c in _campos)
+                {
+                    var yaMapeado = _mappings.Any(m => m.JSON_Path == c.JsonPath);
+                    <li class="list-group-item d-flex align-items-center gap-2 py-2">
+                        @if (yaMapeado)
+                        {
+                            <i class="bi bi-check-circle-fill text-success" title="Ya está en los mappings"></i>
+                        }
+                        else
+                        {
+                            <input type="checkbox" class="form-check-input m-0" checked="@_selCampos.Contains(c.JsonPath)"
+                                   @onchange="e => ToggleSel(c.JsonPath, (bool)(e.Value ?? false))" />
+                        }
+                        <code class="small">@c.JsonPath</code>
+                        <span class="badge bg-light text-dark border">@c.TipoDato</span>
+                        <span class="text-muted small">@c.NombreCampo</span>
+                        @if (yaMapeado)
+                        {
+                            <span class="badge bg-success-subtle text-success border-0 ms-auto small">mapeado</span>
+                        }
+                        else
+                        {
+                            <button class="btn btn-sm btn-link p-0 ms-auto" title="Agregar a los mappings"
+                                    @onclick="() => AgregarCampoDeDeteccion(c)"><i class="bi bi-plus-lg"></i></button>
+                        }
+                    </li>
+                }
+            </ul>
+        </div>
+    }
+    <p class="text-muted small mt-2">
+        <i class="bi bi-info-circle me-1"></i>El auto-configurador llama a la API del endpoint, infiere los campos
+        (incluyendo anidados) y regenera los mappings. Reemplaza los existentes.
+        "Detectar campos" hace la misma llamada pero <strong>solo lista</strong> los disponibles: elegís cuáles y se
+        agregan como filas nuevas a la tabla (asignando la próxima columna ValueNNN libre).
+    </p>
+}
+
+@code {
+    int _endpointSel = 0;
+    List<ConfigEndpoint> _endpoints = new();
+    List<ConfigFieldMapping> _mappings = new();
+    string? _msg, _msgClass = "alert-info";
+    bool _autoRunning = false;
+
+    // Detección de campos "solo lectura" (modo CLI fields del Engine, sin persistir)
+    string _tenantInput = "";
+    List<ApiField> _campos = new();
+    HashSet<string> _selCampos = new();
+    bool _fieldsRunning = false;
+
+    private sealed class ApiField
+    {
+        public string JsonPath = "";
+        public string NombreCampo = "";
+        public string TipoDato = "TEXT";
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Los endpoints de sincronización de tenants (usados por un paso SYNC_TENANTS) no van a
+        // staging y no tienen field mappings, así que se excluyen del desplegable: solo endpoints de datos.
+        var syncTenantIds = await Repo.GetEndpointIdsSyncTenantsAsync();
+        _endpoints = (await Repo.GetAllEndpointsAsync())
+            .Where(e => e.EsActivo && !syncTenantIds.Contains(e.EndpointID))
+            .ToList();
+    }
+
+    /// <summary>Cambio de endpoint en el select: los campos detectados pertenecen al anterior.</summary>
+    async Task OnEndpointChanged()
+    {
+        _campos = new();
+        _selCampos = new();
+        await CargarMappings();
+    }
+
+    async Task CargarMappings()
+    {
+        _msg = null;
+        if (_endpointSel > 0)
+            _mappings = await Repo.GetFieldMappingsAnyAsync(_endpointSel);
+        else
+            _mappings = new();
+    }
+
+    void AgregarCampo() => _mappings.Add(new ConfigFieldMapping
+    {
+        EndpointID = _endpointSel, TipoDato = "TEXT", EsActivo = true
+    });
+
+    async Task Guardar()
+    {
+        try
+        {
+            await Repo.SaveFieldMappingsAsync(_endpointSel, _mappings);
+            await CargarMappings();
+            _msgClass = "alert-success"; _msg = "Mappings guardados.";
+        }
+        catch (Exception ex) { _msgClass = "alert-danger"; _msg = ex.Message; }
+    }
+
+    /// <summary>Argumento --tenant para los comandos del Engine, si el usuario lo completó.</summary>
+    string TenantArg()
+    {
+        var t = _tenantInput.Trim().Replace("\"", "");
+        return string.IsNullOrEmpty(t) ? "" : $" --tenant \"{t}\"";
+    }
+
+    /// <summary>
+    /// Lanza el Engine como proceso hijo (modos setup autoconfig/fields). El proceso hijo
+    /// debe operar sobre LA MISMA base que ve la Web: sin esto, el Engine resolvía su
+    /// DatabasePath relativo a su propia carpeta bin (integrarh.db inexistente ahí) y el
+    /// bootstrapper fallaba con "No existe la base". Resolvemos la ruta absoluta igual que
+    /// Program.cs de la Web y la inyectamos por env var.
+    /// CRÍTICO: el proceso hijo NO corre en entorno Development, así que no carga
+    /// appsettings.Development.json y CifradoEnReposo caería a su default TRUE, disparando
+    /// el bootstrapper de cifrado que intentaría CIFRAR/MIGRAR la base real de desarrollo.
+    /// Estos comandos solo leen config y escriben mappings; nunca deben tocar el cifrado.
+    /// </summary>
+    async Task<(int exit, string stdout, string stderr)> EjecutarEngineAsync(string subcomando)
+    {
+        // Resolver la ruta ABSOLUTA al DLL del Engine. No depender del working
+        // directory del proceso Web (que varía según cómo se arranque): el default
+        // relativo fallaba al ejecutar desde la UI.
+        var engineDll = ResolverEngineDll()
+            ?? throw new InvalidOperationException(
+                "No se encontró IntegraRH.Engine.dll. Configurá la ruta en appsettings " +
+                "(IntegraRH:EngineDllPath) o compilá el Engine.");
+
+        var psi = new ProcessStartInfo("dotnet", $"\"{engineDll}\" {subcomando}")
+        {
+            RedirectStandardOutput = true, RedirectStandardError = true,
+            UseShellExecute = false, CreateNoWindow = true,
+            WorkingDirectory = System.IO.Path.GetDirectoryName(engineDll)!
+        };
+        psi.Environment["IntegraRH__DatabasePath"] = ResolverDatabasePath();
+        // Heredamos el mismo flag que usa la Web (texto plano en desarrollo).
+        psi.Environment["IntegraRH__CifradoEnReposo"] =
+            (Config.GetValue<bool?>("IntegraRH:CifradoEnReposo") ?? true) ? "true" : "false";
+
+        using var proc = Process.Start(psi)!;
+        string outp = await proc.StandardOutput.ReadToEndAsync();
+        string err = await proc.StandardError.ReadToEndAsync();
+        await proc.WaitForExitAsync();
+        return (proc.ExitCode, outp, err);
+    }
+
+    async Task EjecutarAutoconfig()
+    {
+        _autoRunning = true; _msg = null;
+        try
+        {
+            var (exit, outp, err) = await EjecutarEngineAsync(
+                $"autoconfig {_endpointSel} --force{TenantArg()}");
+
+            await CargarMappings();
+            if (exit == 0 && _mappings.Any())
+            {
+                _msgClass = "alert-success";
+                _msg = $"Auto-configuración completada: {_mappings.Count} campos generados.";
+            }
+            else
+            {
+                _msgClass = "alert-danger";
+                _msg = "Auto-configuración falló. " + (string.IsNullOrWhiteSpace(err) ? outp : err);
+            }
+        }
+        catch (Exception ex) { _msgClass = "alert-danger"; _msg = "Error al ejecutar autoconfig: " + ex.Message; }
+        finally { _autoRunning = false; }
+    }
+
+    /// <summary>
+    /// Sondea la API del endpoint (sin guardar nada) y lista los campos disponibles
+    /// para elegir cuáles mapear. El Engine emite el JSON entre marcadores
+    /// ===INTEGRARH_FIELDS_JSON=== porque el resto del stdout son logs de consola.
+    /// </summary>
+    async Task DetectarCampos()
+    {
+        _fieldsRunning = true; _msg = null;
+        try
+        {
+            var (exit, outp, err) = await EjecutarEngineAsync(
+                $"fields {_endpointSel} --json{TenantArg()}");
+
+            const string ini = "===INTEGRARH_FIELDS_JSON===", fin = "===INTEGRARH_FIELDS_JSON_END===";
+            var i = outp.IndexOf(ini, StringComparison.Ordinal);
+            var f = outp.IndexOf(fin, StringComparison.Ordinal);
+
+            if (exit != 0 || i < 0 || f <= i)
+            {
+                _msgClass = "alert-danger";
+                var errorLine = outp.Split('\n')
+                    .FirstOrDefault(l => l.TrimStart().StartsWith("ERROR:"))?.Trim();
+                _msg = "Detección de campos falló. " + (errorLine
+                        ?? (string.IsNullOrWhiteSpace(err) ? outp : err));
+                return;
+            }
+
+            var json = outp[(i + ini.Length)..f].Trim();
+            _campos = JsonSerializer.Deserialize<List<ApiField>>(json,
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new();
+
+            // Pre-seleccionar los que todavía no están mapeados: el caso típico es quererlos todos.
+            _selCampos = new HashSet<string>(_campos
+                .Where(c => !_mappings.Any(m => m.JSON_Path == c.JsonPath))
+                .Select(c => c.JsonPath));
+
+            _msgClass = "alert-success";
+            _msg = $"Se detectaron {_campos.Count} campos en la API. Elegí cuáles y pulsá Agregar seleccionados.";
+        }
+        catch (Exception ex) { _msgClass = "alert-danger"; _msg = "Error al detectar campos: " + ex.Message; }
+        finally { _fieldsRunning = false; }
+    }
+
+    void ToggleSel(string jsonPath, bool checkedOn)
+    {
+        if (checkedOn) _selCampos.Add(jsonPath); else _selCampos.Remove(jsonPath);
+    }
+
+    /// <summary>Próxima columna ValueNNN libre según las ya usadas en la grilla.</summary>
+    string SiguienteColumnaLibre()
+    {
+        int max = 0;
+        foreach (var m in _mappings)
+            if (m.ColumnaStaging is not null && m.ColumnaStaging.StartsWith("Value")
+                && int.TryParse(m.ColumnaStaging[5..], out var n) && n > max) max = n;
+        return $"Value{max + 1:D3}";
+    }
+
+    void AgregarCampoDeDeteccion(ApiField c)
+    {
+        if (_mappings.Any(m => m.JSON_Path == c.JsonPath)) return; // no duplicar
+        _mappings.Add(new ConfigFieldMapping
+        {
+            EndpointID = _endpointSel,
+            JSON_Path = c.JsonPath,
+            NombreCampoDestino = c.NombreCampo,
+            TipoDato = c.TipoDato,
+            ColumnaStaging = SiguienteColumnaLibre(),
+            EsActivo = true
+        });
+        _selCampos.Remove(c.JsonPath);
+    }
+
+    void AgregarSeleccionados()
+    {
+        foreach (var c in _campos.Where(c => _selCampos.Contains(c.JsonPath)).ToList())
+            AgregarCampoDeDeteccion(c);
+        _msgClass = "alert-info";
+        _msg = "Campos agregados a la grilla. Verificá y pulsá Guardar para persistir.";
+    }
+
+    void AgregarTodos()
+    {
+        foreach (var c in _campos) AgregarCampoDeDeteccion(c);
+        _msgClass = "alert-info";
+        _msg = "Campos agregados a la grilla. Verificá y pulsá Guardar para persistir.";
+    }
+
+    /// <summary>
+    /// Resuelve la ruta absoluta a IntegraRH.Engine.dll. Prioridad:
+    /// 1) IntegraRH:EngineDllPath en config (si está, se resuelve a absoluta).
+    /// 2) Ubicaciones candidatas derivadas de AppContext.BaseDirectory
+    ///    (bin del Web) subiendo hasta la raíz del repo o del publish.
+    /// Devuelve null si no encuentra el DLL en ninguna.
+    /// </summary>
+    /// <summary>
+    /// Resuelve la ruta ABSOLUTA de la base de datos tal como lo hace la Web en Program.cs:
+    /// toma IntegraRH:DatabasePath (default "integrarh.db") y la resuelve contra AppContext.BaseDirectory
+    /// (la carpeta bin del Web), NO contra el working directory. Se pasa al proceso de autoconfig
+    /// vía IntegraRH__DatabasePath para que opere sobre la misma base que ve la Web.
+    /// </summary>
+    string ResolverDatabasePath()
+    {
+        var cfg = Config["IntegraRH:DatabasePath"] ?? "integrarh.db";
+        return System.IO.Path.GetFullPath(cfg, AppContext.BaseDirectory);
+    }
+
+    string? ResolverEngineDll()
+    {
+        var configurado = Config["IntegraRH:EngineDllPath"];
+        if (!string.IsNullOrWhiteSpace(configurado))
+        {
+            var abs = System.IO.Path.GetFullPath(configurado, AppContext.BaseDirectory);
+            if (System.IO.File.Exists(abs)) return abs;
+        }
+
+        var baseDir = AppContext.BaseDirectory; // ...\IntegraRH.Web\bin\<cfg>\net8.0
+        var candidatos = new[]
+        {
+            // Desarrollo: subir de Web\bin\<cfg>\net8.0 hasta src\, ir a Engine\bin\<cfg>\net8.0
+            System.IO.Path.Combine(baseDir, @"..\..\..\..\IntegraRH.Engine\bin\Debug\net8.0\IntegraRH.Engine.dll"),
+            System.IO.Path.Combine(baseDir, @"..\..\..\..\IntegraRH.Engine\bin\Release\net8.0\IntegraRH.Engine.dll"),
+            // Publish lado a lado (web\ y engine\ hermanos)
+            System.IO.Path.Combine(baseDir, @"..\engine\IntegraRH.Engine.dll"),
+            // Mismo directorio (si algún día se copia junto al Web)
+            System.IO.Path.Combine(baseDir, "IntegraRH.Engine.dll"),
+        };
+
+        foreach (var c in candidatos)
+        {
+            var abs = System.IO.Path.GetFullPath(c);
+            if (System.IO.File.Exists(abs)) return abs;
+        }
+        return null;
+    }
+}

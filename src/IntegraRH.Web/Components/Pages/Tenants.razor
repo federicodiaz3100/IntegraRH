@@ -1,0 +1,104 @@
+@page "/tenants"
+@using IntegraRH.Core.Interfaces
+@inject IRepository Repo
+
+<PageTitle>Tenants — IntegraRH</PageTitle>
+
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h1><i class="bi bi-building me-2 text-primary"></i>Tenants</h1>
+    <div class="d-flex gap-2 align-items-center">
+        <select class="form-select form-select-sm" style="width:220px;"
+                @bind="_authFiltro" @bind:after="Cargar">
+            <option value="">Todos los sistemas</option>
+            @foreach (var s in _sistemas)
+            {
+                <option value="@s.AuthID">@s.SistemaOrigen</option>
+            }
+        </select>
+        <button class="btn btn-outline-primary btn-sm" @onclick="Cargar">
+            <i class="bi bi-arrow-clockwise me-1"></i>Actualizar
+        </button>
+    </div>
+</div>
+
+@if (_loading)
+{
+    <div class="d-flex align-items-center gap-2 text-muted">
+        <div class="spinner-border spinner-border-sm"></div><span>Cargando...</span>
+    </div>
+}
+else if (!_tenants.Any())
+{
+    <div class="alert alert-info border-0 shadow-sm">
+        <i class="bi bi-info-circle me-2"></i>No hay tenants sincronizados todavía.
+    </div>
+}
+else
+{
+    @if (_tenants.Any(t => !t.EsActivo))
+    {
+        <div class="alert alert-warning border-0 shadow-sm py-2">
+            <i class="bi bi-exclamation-triangle me-2"></i>
+            Hay @_tenants.Count(t => !t.EsActivo) tenant(s) inactivo(s): dejaron de ser
+            accesibles por el usuario del Auth en la última sincronización.
+        </div>
+    }
+    <div class="card border-0 shadow-sm">
+        <div class="card-body p-0">
+            <table class="table table-hover mb-0 align-middle">
+                <thead class="table-light">
+                    <tr><th>Sistema</th><th>Código</th><th>Nombre</th>
+                        <th>Estado</th><th>Última sincronización</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var t in _tenants)
+                    {
+                        <tr class="@(t.EsActivo ? "" : "table-danger")">
+                            <td class="small text-muted">@t.SistemaOrigen</td>
+                            <td class="fw-semibold">@t.TenantCode</td>
+                            <td>@(string.IsNullOrWhiteSpace(t.NombreTenant) ? "—" : t.NombreTenant)</td>
+                            <td>
+                                @if (t.EsActivo)
+                                {
+                                    <span class="badge bg-success">
+                                        <i class="bi bi-check-circle me-1"></i>Vigente
+                                    </span>
+                                }
+                                else
+                                {
+                                    <span class="badge bg-danger">
+                                        <i class="bi bi-x-circle me-1"></i>Inactivo
+                                    </span>
+                                }
+                            </td>
+                            <td class="text-muted small">
+                                @t.FechaSincronizacion.LocalFmt("dd/MM/yyyy HH:mm", "Nunca")
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+@code {
+    bool _loading = true;
+    string _authFiltro = "";               // "" = todos; si no, AuthID como string
+    List<IntegraRH.Core.Interfaces.TenantRow> _tenants = new();
+    List<IntegraRH.Core.Models.ConfigAuthentication> _sistemas = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        _sistemas = await Repo.GetAllAuthsAsync();
+        await Cargar();
+    }
+
+    async Task Cargar()
+    {
+        _loading = true;
+        int? authID = int.TryParse(_authFiltro, out var id) ? id : (int?)null;
+        _tenants = await Repo.GetTenantsAsync(authID);
+        _loading = false;
+    }
+}

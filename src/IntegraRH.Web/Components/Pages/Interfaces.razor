@@ -1,0 +1,666 @@
+@page "/interfaces"
+@using IntegraRH.Core.Interfaces
+@using IntegraRH.Core.Models
+@inject IRepository Repo
+
+<PageTitle>Interfaces — IntegraRH</PageTitle>
+<ModoDevGuard />
+
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h1><i class="bi bi-layers me-2 text-primary"></i>Interfaces</h1>
+    <button class="btn btn-primary" @onclick="() => Abrir(null)"><i class="bi bi-plus-lg me-1"></i>Nueva interfaz</button>
+</div>
+
+@if (_msg is not null)
+{
+    <div class="alert @_msgClass alert-dismissible py-2 small mb-3">
+        @_msg
+        <button type="button" class="btn-close btn-close-sm" @onclick="() => _msg = null"></button>
+    </div>
+}
+
+@if (_loading)
+{
+    <div class="d-flex align-items-center gap-2 text-muted"><div class="spinner-border spinner-border-sm"></div><span>Cargando...</span></div>
+}
+else
+{
+    <div class="d-flex align-items-center gap-2 mb-3">
+        <label class="small text-muted mb-0">Filtrar por tipo:</label>
+        <select class="form-select form-select-sm" style="max-width:230px;" @bind="_filtroTipo">
+            <option value="">(todos)</option>
+            @foreach (var t in _tipos) { <option value="@t.TipoInterfaceID">@t.Nombre</option> }
+        </select>
+        <span class="badge bg-light text-dark border">@InterfacesFiltradas.Count() de @_interfaces.Count</span>
+    </div>
+    <div class="card border-0 shadow-sm">
+        <div class="card-body p-0">
+            <table class="table table-hover mb-0 align-middle">
+                <thead class="table-light"><tr><th>ID</th><th>Nombre</th><th>Tipo</th><th>Intervalo</th><th>Pasos</th><th>Estado</th><th class="text-end">Acciones</th></tr></thead>
+                <tbody>
+                    @foreach (var i in InterfacesFiltradas)
+                    {
+                        <tr class="@(i.EsActivo ? "" : "opacity-50")">
+                            <td class="text-muted small">@i.InterfaceID</td>
+                            <td class="fw-semibold"><a href="/interfaces/@i.InterfaceID" class="text-decoration-none">@i.NombreInterface</a>@if (EsSyncTenants(i)) { <span class="badge bg-info text-dark ms-2" title="Interfaz de sincronizacion de tenants"><i class="bi bi-building me-1"></i>Sync Tenants</span> }</td>
+                            <td>
+                                @{ var tipo = TipoDe(i); }
+                                @if (tipo is not null)
+                                {
+                                    <span class="badge @ColorTipo(tipo)" title="@tipo.Descripcion">@tipo.Nombre</span>
+                                    @if (tipo.SoloLectura) { <i class="bi bi-eye ms-1 text-muted" title="Sólo lectura: no escribe en destino"></i> }
+                                }
+                                else { <span class="text-muted small">—</span> }
+                            </td>
+                            <td><span class="badge bg-secondary">@i.IntervaloTiempo @i.TipoUnidadTiempo.ToLower()</span></td>
+                            <td><span class="badge bg-light text-dark border">@i.Steps.Count paso(s)</span></td>
+                            <td>@(i.EsActivo ? (MarkupString)"<span class='badge bg-success'>Activa</span>" : (MarkupString)"<span class='badge bg-secondary'>Inactiva</span>")
+                                @if (i.EstaEnEjecucion)
+                                {
+                                    <span class="badge bg-info text-dark" title="Reservada por @i.EjecutandoPor — lease vence @i.LeaseHasta.LocalFmt("HH:mm:ss")"><i class="bi bi-play-fill me-1"></i>En ejecución</span>
+                                }
+                            </td>
+                            <td class="text-end">
+                                @if (_porEjecutar == i.InterfaceID)
+                                {
+                                    <span class="small text-warning me-1 align-middle"><i class="bi bi-exclamation-triangle-fill me-1"></i>¿Ejecutar "@i.NombreInterface" ahora?@(TipoDe(i)?.ExigeResguardoReal == true ? " (REAL — escribe en destino)" : "")</span>
+                                    <button class="btn btn-sm btn-warning me-1" @onclick="() => EjecutarAhora(i)">Confirmar</button>
+                                    <button class="btn btn-sm btn-outline-secondary" @onclick="CancelarEjecucion">Cancelar</button>
+                                }
+                                else
+                                {
+                                    @if (i.EsActivo)
+                                    {
+                                        <button class="btn btn-sm btn-outline-primary me-1"
+                                                title="@(i.EstaEnEjecucion ? "Ya está en ejecución" : "Ejecutar ahora")"
+                                                disabled="@i.EstaEnEjecucion"
+                                                @onclick="() => PedirEjecucion(i)"><i class="bi bi-lightning-charge-fill"></i></button>
+                                    }
+                                    <button class="btn btn-sm btn-outline-secondary me-1" title="Clonar" @onclick="() => Clonar(i.InterfaceID)"><i class="bi bi-files"></i></button>
+                                    <button class="btn btn-sm btn-outline-secondary me-1" title="Editar" @onclick="() => Abrir(i.InterfaceID)"><i class="bi bi-pencil"></i></button>
+                                    @if (i.EsActivo) { <button class="btn btn-sm btn-outline-danger" @onclick="() => Borrar(i.InterfaceID)"><i class="bi bi-trash"></i></button> }
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+@if (_paramIface is not null)
+{
+    <div class="modal fade show d-block" style="background: rgba(0,0,0,.5);" tabindex="-1">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Ejecutar "@_paramIface.NombreInterface" — parámetros de corrida</h5>
+                    <button type="button" class="btn-close" @onclick="CancelarParametros"></button>
+                </div>
+                <div class="modal-body">
+                    @if (!string.IsNullOrEmpty(_paramError)) { <div class="alert alert-danger py-2 small">@_paramError</div> }
+                    <p class="text-muted small">
+                        Esta interfaz declara parámetros (<code>param:clave</code>). Ingrese los valores
+                        para la ejecución a demanda. Se envían solo en esta corrida.
+                    </p>
+                    @foreach (var k in _paramKeys)
+                    {
+                        <div class="mb-3">
+                            <label class="form-label">@k</label>
+                            <input class="form-control" placeholder="valor de @k (letras, dígitos, _ . -)"
+                                   @bind="_paramValues[k]" />
+                        </div>
+                    }
+                    <div class="form-check form-switch mt-3">
+                        <input class="form-check-input" type="checkbox" role="switch" id="chkPayloads"
+                               @bind="_ejecutarPayloads" />
+                        <label class="form-check-label" for="chkPayloads">
+                            Ejecutar payloads (outbounds)
+                            <span class="text-muted small">— Sí: envía al destino (en firme). No: simulación, encola y muestra el JSON sin enviar.</span>
+                        </label>
+                    </div>
+                    @if (_ejecutarPayloads && TipoDe(_paramIface)?.ExigeResguardoReal == true)
+                    {
+                        <div class="alert alert-danger py-2 small mt-2 mb-0">
+                            <i class="bi bi-shield-exclamation me-1"></i><strong>Corrida REAL en interfaz productiva:</strong>
+                            esta interfaz escribe en el destino. Verificá legajo/tenant antes de confirmar.
+                        </div>
+                    }
+                    @if (!_ejecutarPayloads)
+                    {
+                        <div class="alert alert-warning py-2 small mt-2 mb-0">
+                            <i class="bi bi-eye me-1"></i>Simulación: la interfaz se procesa completa, los payloads se
+                            encolan y pueden revisarse (Cola de salida y detalle del lote), pero <strong>no se envía nada</strong> al destino.
+                        </div>
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button class="btn btn-secondary btn-sm" @onclick="CancelarParametros">Cancelar</button>
+                    <button class="btn btn-primary btn-sm" @onclick="ConfirmarParametros">
+                        <i class="bi bi-lightning-charge-fill"></i> @(_ejecutarPayloads ? "Ejecutar" : "Simular")
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_editando is not null)
+{
+    <div class="modal fade show d-block" style="background: rgba(0,0,0,.5);" tabindex="-1">
+        <div class="modal-dialog modal-xl modal-xxl modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">@(_editando.InterfaceID == 0 ? (_clonando ? "Clonar interfaz (nueva)" : "Nueva interfaz") : $"Editar interfaz #{_editando.InterfaceID}")</h5>
+                    <button type="button" class="btn-close" @onclick="Cancelar"></button>
+                </div>
+                <div class="modal-body">
+                    @if (!string.IsNullOrEmpty(_error)) { <div class="alert alert-danger py-2 small">@_error</div> }
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-4"><label class="form-label small">Nombre *</label><input class="form-control form-control-sm" @bind="_editando.NombreInterface" /></div>
+                        <div class="col-md-4"><label class="form-label small">Descripción</label><input class="form-control form-control-sm" @bind="_editando.Descripcion" /></div>
+                        <div class="col-md-4"><label class="form-label small">Tipo</label>
+                            <select class="form-select form-select-sm" @bind="_editando.TipoInterfaceID">
+                                <option value="">(sin clasificar)</option>
+                                @foreach (var t in _tipos) { <option value="@t.TipoInterfaceID">@t.Nombre</option> }
+                            </select>
+                        </div>
+                        <div class="col-md-3"><label class="form-label small">Unidad tiempo</label>
+                            <select class="form-select form-select-sm" @bind="_editando.TipoUnidadTiempo"><option>MINUTOS</option><option>HORAS</option><option>DIAS</option></select>
+                        </div>
+                        <div class="col-md-3"><label class="form-label small">Intervalo</label><input type="number" class="form-control form-control-sm" @bind="_editando.IntervaloTiempo" /></div>
+                        <div class="col-md-3"><label class="form-label small">Hora inicio</label><input class="form-control form-control-sm" @bind="_horaInicio" placeholder="00:00:00" /></div>
+                        <div class="col-md-3"><label class="form-label small">Hora fin</label><input class="form-control form-control-sm" @bind="_horaFin" placeholder="23:59:59" /></div>
+                        <div class="col-md-3 d-flex align-items-end">
+                            <div class="form-check"><input class="form-check-input" type="checkbox" @bind="_editando.EsActivo" id="ifActivo" /><label class="form-check-label small" for="ifActivo">Activa</label></div>
+                        </div>
+                    </div>
+
+                    @if (StepsIncrementalSinClave().Any())
+                    {
+                        <div class="alert alert-warning py-2 small d-flex align-items-center gap-2">
+                            <i class="bi bi-exclamation-triangle-fill"></i>
+                            <span>
+                                Hay paso(s) con <strong>Modo incremental</strong> cuyo endpoint inbound no tiene
+                                <strong>Clave de negocio</strong> definida (@string.Join(", ", StepsIncrementalSinClave())).
+                                El incremental fallará al ejecutar. Definí la clave en <a href="/mappings" target="_blank">Mappings</a>.
+                            </span>
+                        </div>
+                    }
+
+                    <h6 class="text-muted d-flex justify-content-between">Pasos del pipeline <button class="btn btn-sm btn-outline-secondary" @onclick="AgregarStep"><i class="bi bi-plus"></i> Paso</button></h6>
+                    <table class="table table-sm align-middle">
+                        <thead class="table-light"><tr><th>Orden</th><th>Tipo</th><th>Endpoint in</th><th>Endpoint out</th><th>Transform</th><th>Requiere reconciliación</th><th>Tenant</th><th>Incr.</th><th>Body override</th><th>Filtro</th><th></th></tr></thead>
+                        <tbody>
+                            @foreach (var s in _steps.OrderBy(s => s.OrdenPaso))
+                            {
+                                <tr>
+                                    <td style="width:60px;"><input type="number" class="form-control form-control-sm" @bind="s.OrdenPaso" /></td>
+                                    <td><select class="form-select form-select-sm" @bind="s.TipoPasoRaw" style="min-width:185px;">
+                                        <option>INBOUND_API</option><option>CONSOLIDATE_TRANSFORM</option><option>OUTBOUND_API</option>
+                                        <option>SYNC_TENANTS</option><option>AUTH_REFRESH</option>
+                                    </select></td>
+                                    <td><select class="form-select form-select-sm" @bind="s.EndpointID_Inbound" style="min-width:175px;"><option value="">—</option>@foreach (var e in _endpoints) { <option value="@e.EndpointID">@e.NombreEndpoint</option> }</select></td>
+                                    <td><select class="form-select form-select-sm" @bind="s.EndpointID_Outbound" style="min-width:175px;"><option value="">—</option>@foreach (var e in _endpoints) { <option value="@e.EndpointID">@e.NombreEndpoint</option> }</select></td>
+                                    <td><input class="form-control form-control-sm" @bind="s.TransformHandler" placeholder="StagingToJson" style="min-width:130px;" /><small>Reconciliación: @(s.ReconciliacionID?.ToString() ?? "predeterminada")</small></td>
+                                    <td><input type="number" min="1" class="form-control form-control-sm" @bind="s.RequiereReconciliacionID" title="ID de reconciliación de un paso Reconcile anterior de esta interfaz. Vacío: independiente." /></td>
+                                    <td>
+                                        @{
+                                            // Membresía COMPLETA del Auth del endpoint inbound (activos + inactivos):
+                                            // decide "aplica / no aplica". Se recalcula en cada render leyendo
+                                            // s.EndpointID_Inbound en vivo (no se cachea por fila).
+                                            var allForAuth = TenantsParaEndpoint(s.EndpointID_Inbound).ToList();
+                                            var activos = allForAuth.Where(x => x.EsActivo).ToList();
+                                        }
+                                        @if (allForAuth.Count == 0)
+                                        {
+                                            <span class="text-muted">—</span>
+                                        }
+                                        else
+                                        {
+                                            <select class="form-select form-select-sm" style="min-width:140px;" @bind="s.TenantId">
+                                                <option value="">(ninguno)</option>
+                                                @foreach (var t in activos)
+                                                {
+                                                    <option value="@t.TenantCode">@t.NombreTenant</option>
+                                                }
+                                                @{
+                                                    var sel = s.TenantId;
+                                                    var cubierto = string.IsNullOrEmpty(sel) || activos.Any(x => x.TenantCode == sel);
+                                                }
+                                                @if (!cubierto)
+                                                {
+                                                    var etiqueta = allForAuth.FirstOrDefault(x => x.TenantCode == sel)?.NombreTenant ?? sel;
+                                                    <option value="@sel">@etiqueta (INACTIVO)</option>
+                                                }
+                                            </select>
+                                        }
+                                    </td>
+                                    <td class="text-center">
+                                        <input type="checkbox" class="form-check-input" @bind="s.ModoIncremental" />
+                                        @if (s.ModoIncremental && s.EndpointID_Inbound.HasValue && !EndpointTieneClave(s.EndpointID_Inbound.Value))
+                                        {
+                                            <i class="bi bi-exclamation-triangle-fill text-warning ms-1"
+                                               title="El endpoint inbound no tiene ningún campo marcado como Clave de negocio. El modo incremental fallará. Definila en la página de Mappings."></i>
+                                        }
+                                    </td>
+                                    <td>
+                                        @if (s.TipoPasoRaw == "INBOUND_API")
+                                        {
+                                            <input class="form-control form-control-sm font-monospace" @bind="s.BodyTemplate"
+                                                   placeholder="(usa el del endpoint)" style="min-width:200px;"
+                                                   title="Reemplaza totalmente el BodyTemplate del endpoint para este paso. Soporta {{startDate}}, {{endDate}}, {{startDateTime}}, {{endDateTime}}, {{page}}, {{pageSize}} y {{collect:endpointID:campo@@quote|filtro=valor}}. Vacío = el del endpoint." />
+                                        }
+                                        else
+                                        {
+                                            <span class="text-muted">—</span>
+                                        }
+                                    </td>
+                                    <td>
+                                        @if (s.TipoPasoRaw == "CONSOLIDATE_TRANSFORM")
+                                        {
+                                            <input class="form-control form-control-sm font-monospace" @bind="s.Filtro"
+                                                   placeholder="(sin filtro)" style="min-width:240px;"
+                                                   title="Condiciones que debe cumplir cada entidad consolidada para ser entregada, separadas por ; (AND). Operadores: = != ~= (contiene, sin distinguir mayúsculas) < <= > >= e in (lista separada por comas). Vacío = sin filtro. Ej: GroupDescription ~= Chofer" />
+                                        }
+                                        else
+                                        {
+                                            <span class="text-muted">—</span>
+                                        }
+                                    </td>
+                                    <td><button class="btn btn-sm btn-outline-danger" @onclick="() => _steps.Remove(s)"><i class="bi bi-x"></i></button></td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <div class="modal-footer">
+                    <button class="btn btn-secondary btn-sm" @onclick="Cancelar">Cancelar</button>
+                    <button class="btn btn-primary btn-sm" @onclick="Guardar">Guardar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    bool _loading = true;
+    string? _error;
+    List<ConfigInterface> _interfaces = new();
+    List<ConfigEndpoint> _endpoints = new();
+    // Diccionario de tipos de interfaz (Config_InterfaceTipos). Se carga una vez y se
+    // resuelve en memoria para cada fila (GetAllInterfacesAsync sólo trae TipoInterfaceID).
+    List<ConfigInterfaceTipo> _tipos = new();
+    int? _filtroTipo;   // null = todos
+    ConfigInterface? _editando;
+    List<ConfigInterfaceStep> _steps = new();
+    string _horaInicio = "00:00:00", _horaFin = "23:59:59";
+
+    // Clonado: al guardar una interfaz nueva creada por "Clonar", se copian también
+    // los transform mappings del original (ver Clonar/Guardar).
+    bool _clonando;
+    List<TransformMapping>? _clonarMapeos;
+    List<ConfigInterfaceVariable>? _clonarVariables;
+    int? _origenReconciliacionesClon;
+
+    // endpointID → tiene al menos un Config_FieldMappings con EsClaveNegocio=1
+    Dictionary<int, bool> _tieneClave = new();
+
+    // Todos los tenants (activos e inactivos, todos los auths), para el dropdown condicional de pasos.
+    List<TenantRow> _tenants = new();
+
+    protected override async Task OnInitializedAsync() => await Cargar();
+
+    async Task Cargar()
+    {
+        _loading = true;
+        _interfaces = await Repo.GetAllInterfacesAsync();
+        _tipos = await Repo.GetInterfaceTiposAsync();
+        _endpoints = (await Repo.GetAllEndpointsAsync()).Where(e => e.EsActivo).ToList();
+        _tenants = await Repo.GetTenantsAsync();   // todos los auths, activos e inactivos
+
+        // Precalcular qué endpoints tienen clave de negocio definida (para validar incremental)
+        _tieneClave = new();
+        foreach (var e in _endpoints)
+        {
+            var maps = await Repo.GetFieldMappingsAnyAsync(e.EndpointID);
+            _tieneClave[e.EndpointID] = maps.Any(m => m.EsClaveNegocio);
+        }
+
+        _loading = false;
+    }
+
+    bool EndpointTieneClave(int endpointID)
+        => _tieneClave.TryGetValue(endpointID, out var v) && v;
+
+    // Tenants del Auth al que pertenece el endpoint inbound del paso.
+    // Vacío si no hay endpoint inbound seleccionado, el endpoint no existe en _endpoints,
+    // el endpoint no tiene AuthID, o ese Auth no tiene tenants (single-tenant).
+    IEnumerable<TenantRow> TenantsParaEndpoint(int? endpointId)
+    {
+        if (endpointId is null) return Enumerable.Empty<TenantRow>();
+        var authId = _endpoints.FirstOrDefault(e => e.EndpointID == endpointId.Value)?.AuthID;
+        if (authId is null) return Enumerable.Empty<TenantRow>();
+        return _tenants.Where(t => t.AuthID == authId.Value);
+    }
+
+    // Una interfaz es de sincronización de tenants si alguno de sus pasos es SYNC_TENANTS.
+    // Se compara contra TipoPasoRaw (string crudo) porque el enum TipoPaso colapsa valores
+    // desconocidos a InboundApi.
+    static bool EsSyncTenants(ConfigInterface i)
+        => i.Steps.Any(s => string.Equals(s.TipoPasoRaw, "SYNC_TENANTS", StringComparison.OrdinalIgnoreCase));
+
+    // Tipo resuelto de una interfaz listada (sin N+1: el diccionario ya está en _tipos).
+    ConfigInterfaceTipo? TipoDe(ConfigInterface i)
+        => i.TipoInterfaceID is int id ? _tipos.FirstOrDefault(t => t.TipoInterfaceID == id) : null;
+
+    // Listado filtrado por tipo. null = todos.
+    IEnumerable<ConfigInterface> InterfacesFiltradas
+        => _filtroTipo is int t ? _interfaces.Where(i => i.TipoInterfaceID == t) : _interfaces;
+
+    // Color del badge por tipo (SOLO presentación; el motor ramifica sobre flags, no sobre Codigo).
+    static string ColorTipo(ConfigInterfaceTipo t) => t.Codigo switch
+    {
+        "PRODUCTIVA" => "bg-primary",
+        "TENANT"     => "bg-info text-dark",
+        "TEST"       => "bg-warning text-dark",
+        "SONDA"      => "bg-secondary",
+        "CATALOGO"   => "bg-success",
+        _            => "bg-light text-dark border",
+    };
+
+    // Nombres de endpoints inbound de steps incrementales que no tienen clave definida
+    IEnumerable<string> StepsIncrementalSinClave()
+        => _steps
+            .Where(s => s.ModoIncremental && s.EndpointID_Inbound.HasValue && !EndpointTieneClave(s.EndpointID_Inbound.Value))
+            .Select(s => _endpoints.FirstOrDefault(e => e.EndpointID == s.EndpointID_Inbound!.Value)?.NombreEndpoint
+                         ?? $"#{s.EndpointID_Inbound}")
+            .Distinct();
+
+    void Abrir(int? id)
+    {
+        _error = null;
+        _clonando = false; _clonarMapeos = null; _clonarVariables = null;
+        if (id is null)
+        {
+            _editando = new ConfigInterface { TipoUnidadTiempo = "HORAS", IntervaloTiempo = 1, EsActivo = true };
+            _steps = new();
+            _horaInicio = "00:00:00"; _horaFin = "23:59:59";
+        }
+        else
+        {
+            _editando = _interfaces.FirstOrDefault(i => i.InterfaceID == id);
+            if (_editando is not null)
+            {
+                _steps = _editando.Steps.Select(s => new ConfigInterfaceStep {
+                    StepID = s.StepID, InterfaceID = s.InterfaceID, OrdenPaso = s.OrdenPaso,
+                    TipoPasoRaw = s.TipoPasoRaw, EndpointID_Inbound = s.EndpointID_Inbound,
+                    EndpointID_Outbound = s.EndpointID_Outbound, TransformHandler = s.TransformHandler,
+                    TenantId = s.TenantId, ModoIncremental = s.ModoIncremental,
+                    BodyTemplate = s.BodyTemplate, Filtro = s.Filtro, EsActivo = s.EsActivo,
+                    ReconciliacionID = s.ReconciliacionID,
+                    RequiereReconciliacionID = s.RequiereReconciliacionID
+                }).ToList();
+                _horaInicio = _editando.HoraInicioPermitida?.ToString("HH:mm:ss") ?? "00:00:00";
+                _horaFin = _editando.HoraFinPermitida?.ToString("HH:mm:ss") ?? "23:59:59";
+            }
+        }
+    }
+
+    // Clonado: copia fiel de una interfaz existente (cabecera + pasos + transform mappings).
+    // El clon nace con InterfaceID=0 (INSERT al guardar), nombre con sufijo "-copia",
+    // EsActivo=false (no arranca sola hasta configurarla, importante para el caso tenants)
+    // y estado de corrida/claim limpio. Los mappings del original se retienen en
+    // _clonarMapeos y se re-insertan contra el nuevo ID en Guardar.
+    async Task Clonar(int id)
+    {
+        _error = null;
+        var original = _interfaces.FirstOrDefault(i => i.InterfaceID == id);
+        if (original is null) { _error = "No se encontró la interfaz a clonar."; return; }
+        try
+        {
+            _clonarVariables = await Repo.GetInterfaceVariablesAsync(id);
+        }
+        catch (Exception ex) { _error = $"No se pudo preparar el clon: {ex.Message}"; return; }
+
+        _editando = new ConfigInterface
+        {
+            InterfaceID         = 0,                              // 0 => INSERT (nueva)
+            NombreInterface     = NombreCopiaLibre(original.NombreInterface),
+            Descripcion         = original.Descripcion,
+            TipoInterfaceID     = original.TipoInterfaceID,       // el clon conserva la clasificación
+            TipoUnidadTiempo    = original.TipoUnidadTiempo,
+            IntervaloTiempo     = original.IntervaloTiempo,
+            HoraInicioPermitida = original.HoraInicioPermitida,
+            HoraFinPermitida    = original.HoraFinPermitida,
+            EsActivo            = false,                          // el clon queda inactivo
+            // UltimaEjecucion / ProximaEjecucion / EjecutandoPor / LeaseHasta quedan null:
+            // es un registro nuevo, sin historial ni claim.
+        };
+
+        // Copia de pasos (StepID=0: SaveInterfaceStepsAsync los re-inserta renumerando OrdenPaso).
+        _steps = original.Steps.Select(s => new ConfigInterfaceStep {
+            StepID = 0, InterfaceID = 0, OrdenPaso = s.OrdenPaso,
+            TipoPasoRaw = s.TipoPasoRaw, EndpointID_Inbound = s.EndpointID_Inbound,
+            EndpointID_Outbound = s.EndpointID_Outbound, TransformHandler = s.TransformHandler,
+            TenantId = s.TenantId, ModoIncremental = s.ModoIncremental,
+            BodyTemplate = s.BodyTemplate, Filtro = s.Filtro, EsActivo = s.EsActivo,
+            ReconciliacionID = s.ReconciliacionID,
+            RequiereReconciliacionID = s.RequiereReconciliacionID
+        }).ToList();
+
+        _horaInicio = original.HoraInicioPermitida?.ToString("HH:mm:ss") ?? "00:00:00";
+        _horaFin    = original.HoraFinPermitida?.ToString("HH:mm:ss") ?? "23:59:59";
+
+        // Retener los transform mappings del original para copiarlos tras el alta.
+        _clonarMapeos = await Repo.GetTransformMappingsAsync(id);
+        _origenReconciliacionesClon = _steps.Any(s => s.ReconciliacionID.HasValue ||
+            s.RequiereReconciliacionID.HasValue || string.Equals(s.TransformHandler, "Reconcile", StringComparison.OrdinalIgnoreCase)) ? id : null;
+        _clonando = true;
+    }
+
+    // Nombre de clon libre de colisión: NombreInterface es UNIQUE, así que probamos
+    // "-copia", "-copia2", "-copia3"... hasta dar con uno que no exista en la lista.
+    string NombreCopiaLibre(string nombreBase)
+    {
+        var usados = new HashSet<string>(_interfaces.Select(i => i.NombreInterface), StringComparer.OrdinalIgnoreCase);
+        var candidato = $"{nombreBase}-copia";
+        for (int n = 2; usados.Contains(candidato); n++)
+            candidato = $"{nombreBase}-copia{n}";
+        return candidato;
+    }
+
+    void AgregarStep() => _steps.Add(new ConfigInterfaceStep
+    {
+        OrdenPaso = (_steps.Any() ? _steps.Max(s => s.OrdenPaso) : 0) + 1,
+        TipoPasoRaw = "INBOUND_API", EsActivo = true
+    });
+
+    void Cancelar() { _editando = null; _error = null; }
+
+    async Task Guardar()
+    {
+        if (_editando is null) return;
+        if (string.IsNullOrWhiteSpace(_editando.NombreInterface)) { _error = "El nombre es obligatorio."; return; }
+
+        // Validación dura: no permitir guardar un step incremental sin clave de negocio,
+        // porque el motor fallaría en ejecución (InsertStagingAsync exige EsClaveNegocio).
+        var sinClave = StepsIncrementalSinClave().ToList();
+        if (sinClave.Any())
+        {
+            _error = $"No se puede activar Modo incremental sin Clave de negocio en el endpoint inbound: "
+                   + $"{string.Join(", ", sinClave)}. Definila en Mappings antes de guardar.";
+            return;
+        }
+
+        _editando.HoraInicioPermitida = TimeOnly.TryParse(_horaInicio, out var hi) ? hi : new TimeOnly(0,0,0);
+        _editando.HoraFinPermitida = TimeOnly.TryParse(_horaFin, out var hf) ? hf : new TimeOnly(23,59,59);
+
+        try
+        {
+            ConfigInterfaceStep.ValidarDependencias(_steps);
+            if (_clonando) _editando.EsActivo = false;
+            var id = await Repo.SaveInterfaceAsync(_editando);
+            _editando.InterfaceID = id;
+            if (_clonando && _origenReconciliacionesClon is int origen)
+            {
+                var ids = await Repo.CopiarReconciliacionesAsync(origen, id);
+                int? Remapear(int? anterior) => anterior is int valor ? ids[valor] : null;
+                foreach (var paso in _steps)
+                {
+                    paso.ReconciliacionID = Remapear(paso.ReconciliacionID);
+                    paso.RequiereReconciliacionID = Remapear(paso.RequiereReconciliacionID);
+                }
+                foreach (var mapping in _clonarMapeos ?? new())
+                    mapping.ReconciliacionID = Remapear(mapping.ReconciliacionID);
+                _origenReconciliacionesClon = null;
+            }
+            await Repo.SaveInterfaceStepsAsync(id, _steps);
+
+            if (_clonando)
+                await Repo.SaveInterfaceVariablesAsync(id, (_clonarVariables ?? new())
+                    .Select(v => v.CopiarPara(id)).ToList());
+
+            // Clonado: replicar los transform mappings del original contra la nueva interfaz.
+            if (_clonando && _clonarMapeos is { Count: > 0 })
+                await Repo.SaveTransformMappingsAsync(id, _clonarMapeos);
+
+            _clonando = false; _clonarMapeos = null; _clonarVariables = null;
+            _editando = null;
+            await Cargar();
+        }
+        catch (Exception ex) { _error = ex.Message; }
+    }
+
+    async Task Borrar(int id) { await Repo.DeleteInterfaceAsync(id); await Cargar(); }
+
+    // ── Ejecutar ahora (disparo manual con validación previa) ─────────────────
+    // Seguridad en dos niveles: (1) el usuario debe confirmar en la propia fila;
+    // (2) antes de encolar se validan condiciones endurecidas — interfaz activa,
+    // con pasos activos y dentro de la ventana horaria (fuera de ventana se avisa
+    // pero se permite: el Engine la toma cuando se abre). La validación final de
+    // que exista y esté activa la hace el repositorio (TriggerInterfaceAsync).
+    int? _porEjecutar;
+    string? _msg; string _msgClass = "alert-info";
+
+    // ── Modal de parámetros de corrida a demanda ({{param:clave}}) ────────────
+    ConfigInterface? _paramIface;
+    List<string> _paramKeys = new();
+    Dictionary<string, string> _paramValues = new();
+    string? _paramError;
+
+    // Checkbox "Ejecutar payloads (outbounds)" del modal de disparo manual. true = EN FIRME
+    // (envía); false = SIMULACIÓN: el Engine encola los payloads del reconcile pero el
+    // dispatcher NO los envía (se marcan SIMULADO). Viaja como param efímero "dryRun".
+    bool _ejecutarPayloads = true;
+
+    void PedirEjecucion(ConfigInterface i)
+    {
+        _msg = null;
+        if (i.EstaEnEjecucion)
+        {
+            _msgClass = "alert-warning";
+            _msg = $"\"{i.NombreInterface}\" ya está en ejecución (reservada por {i.EjecutandoPor}); el Engine no la duplica.";
+            return;
+        }
+        if (!i.EsActivo)
+        {
+            _msgClass = "alert-warning";
+            _msg = $"\"{i.NombreInterface}\" está inactiva: el Engine solo ejecuta interfaces activas.";
+            return;
+        }
+        if (!i.Steps.Any(s => s.EsActivo))
+        {
+            _msgClass = "alert-warning";
+            _msg = $"\"{i.NombreInterface}\" no tiene pasos activos: no hay nada que ejecutar.";
+            return;
+        }
+        var ahora = TimeOnly.FromDateTime(DateTime.Now);
+        var ini = i.HoraInicioPermitida ?? new TimeOnly(0, 0, 0);
+        var fin = i.HoraFinPermitida     ?? new TimeOnly(23, 59, 59);
+        if (ahora < ini || ahora > fin)
+        {
+            _msgClass = "alert-warning";
+            _msg = $"\"{i.NombreInterface}\" está fuera de su ventana horaria ({ini:HH:mm}–{fin:HH:mm}). " +
+                   "Puede confirmar igualmente: el Engine la ejecutará cuando se abra la ventana.";
+        }
+        _porEjecutar = i.InterfaceID;
+    }
+
+    async Task EjecutarAhora(ConfigInterface i)
+    {
+        _porEjecutar = null;
+        try
+        {
+            var claves = await Repo.GetParametrosInterfazAsync(i.InterfaceID);
+            if (claves.Count > 0)
+            {
+                // La interfaz declara parámetros: se pide su valor antes de encolar.
+                _paramIface  = i;
+                _paramKeys   = claves.ToList();
+                _paramValues = claves.ToDictionary(k => k, _ => string.Empty);
+                _paramError  = null;
+                _ejecutarPayloads = true;
+                return;
+            }
+            await Disparar(i, null);
+        }
+        catch (Exception ex) { _msgClass = "alert-danger"; _msg = ex.Message; }
+    }
+
+    // Encola la corrida con (o sin) parámetros y muestra el resultado.
+    async Task Disparar(ConfigInterface i, IReadOnlyDictionary<string, string>? valores)
+    {
+        var ok = await Repo.TriggerInterfaceAsync(i.InterfaceID, valores);
+        if (ok)
+        {
+            _msgClass = "alert-success";
+            _msg = $"\"{i.NombreInterface}\" encolada: el Engine la tomará en los próximos segundos.";
+        }
+        else
+        {
+            _msgClass = "alert-danger";
+            _msg = $"No se pudo encolar \"{i.NombreInterface}\": no existe o está inactiva.";
+        }
+        await Cargar();
+    }
+
+    async Task ConfirmarParametros()
+    {
+        if (_paramIface is null) return;
+        // Revalidación en cliente (el servidor y el resolver revalidan igualmente):
+        // no vacío y allowlist de caracteres, misma regla que TemplateResolver.
+        var rx = new System.Text.RegularExpressions.Regex(@"^[A-Za-z0-9_.\-]+$");
+        var vals = new Dictionary<string, string>();
+        foreach (var k in _paramKeys)
+        {
+            var v = _paramValues.TryGetValue(k, out var x) ? (x ?? string.Empty).Trim() : string.Empty;
+            if (v.Length == 0) { _paramError = $"Falta un valor para «{k}»."; return; }
+            if (!rx.IsMatch(v))
+            {
+                _paramError = $"El valor de «{k}» tiene caracteres inválidos: solo se permiten letras, dígitos, '_', '.' y '-'.";
+                return;
+            }
+            vals[k] = v;
+        }
+        // Simulación (dry-run): si el usuario pidió NO enviar payloads, se añade la clave
+        // efímera al dict (no figura en _paramKeys, así no interfiere con la validación de
+        // valores {{param:...}}; el TemplateResolver la ignora al no estar plantillada).
+        if (!_ejecutarPayloads) vals["dryRun"] = "true";
+        var iface = _paramIface;
+        CerrarParametros();
+        try { await Disparar(iface, vals); }
+        catch (Exception ex) { _msgClass = "alert-danger"; _msg = ex.Message; }
+    }
+
+    void CancelarParametros() => CerrarParametros();
+
+    void CerrarParametros()
+    {
+        _paramIface = null; _paramKeys = new(); _paramValues = new(); _paramError = null;
+        _ejecutarPayloads = true;
+    }
+
+    void CancelarEjecucion() { _porEjecutar = null; _msg = null; }
+}

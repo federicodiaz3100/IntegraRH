@@ -1,0 +1,911 @@
+@page "/logs/{LoteId:long}"
+@using IntegraRH.Core.Interfaces
+@using System.Text
+@using System.Text.Json
+@using System.Text.RegularExpressions
+@inject IRepository Repo
+@inject IntegraRH.Web.AppMode Mode
+@inject Microsoft.JSInterop.IJSRuntime JS
+
+<PageTitle>Lote @LoteId — IntegraRH</PageTitle>
+
+@* Columna con altura MÍNIMA de ventana: en ventanas altas la tabla elástica ocupa el
+   resto exacto (scroll único interno); en ventanas bajas el contenedor crece con el
+   contenido y <main> scrollea, para que todo quede alcanzable. *@
+<div class="d-flex flex-column" style="min-height: 100%;">
+
+<div class="d-flex justify-content-between align-items-center mb-3 flex-shrink-0">
+    <h1 class="h3 mb-0"><i class="bi bi-journal-text me-2 text-dark"></i>Lote #@LoteId</h1>
+    <a href="/logs" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-left me-1"></i>Volver</a>
+</div>
+
+@if (_loading)
+{
+    <div class="d-flex align-items-center gap-2 text-muted">
+        <div class="spinner-border spinner-border-sm"></div><span>Cargando...</span>
+    </div>
+}
+else if (_batch is null)
+{
+    <div class="alert alert-danger border-0 shadow-sm">No se encontró el lote #@LoteId.</div>
+}
+else
+{
+    <!-- ── Cabecera compacta (siempre visible) ──────────────────────────────── -->
+    <div class="card border-0 shadow-sm mb-3 flex-shrink-0">
+        <div class="card-body py-3">
+            <div class="d-flex flex-wrap gap-4 align-items-center">
+                <div><small class="text-muted d-block">Interfaz</small><strong>@_batch.NombreInterface</strong></div>
+                <div><small class="text-muted d-block">Estado técnico</small><span class="badge @BadgeEstado(_batch.Estado)" title="El estado del proceso no prueba actualizaciones en destino">@_batch.Estado</span></div>
+                <div>
+                    <small class="text-muted d-block">Modo</small>
+                    @if (_batch.ModoEjecucion == "SIMULACIÓN")
+                    {
+                        <span class="badge bg-secondary-subtle text-secondary-emphasis" title="Modo simulación: los payloads no se envían al destino"><i class="bi bi-eye me-1"></i>SIMULACIÓN</span>
+                    }
+                    else
+                    {
+                        <span class="badge bg-primary-subtle text-primary-emphasis" title="Modo real: envíos al destino habilitados; no implica que se hayan enviado payloads"><i class="bi bi-send me-1"></i>REAL</span>
+                    }
+                </div>
+                <div><small class="text-muted d-block">Inicio</small><span class="small">@_batch.FechaInicio.LocalFmt("dd/MM HH:mm:ss")</span></div>
+                <div><small class="text-muted d-block">Duración</small><span class="small">@FmtDuracion(_batch.TiempoTotal_Ms)</span></div>
+                <div><small class="text-muted d-block">Host</small><span class="small">@(_batch.HostEjecucion ?? "—")</span></div>
+                <div><small class="text-muted d-block">Usuario</small><span class="small">@(_batch.UsuarioEjecucion ?? "—")</span></div>
+                @if (_batch.RegistrosError > 0)
+                {
+                    <span class="badge bg-danger">Errores de ingesta: @_batch.RegistrosError</span>
+                }
+            </div>
+            @if (!string.IsNullOrEmpty(_batch.MensajeErrorGeneral))
+            {
+                <div class="alert alert-danger mt-2 mb-0 py-2 small"><i class="bi bi-exclamation-triangle me-1"></i>@_batch.MensajeErrorGeneral</div>
+            }
+        </div>
+    </div>
+
+    <div class="card border-0 shadow-sm mb-3 flex-shrink-0">
+        <div class="card-body">
+            <h2 class="h6 text-muted">Resultado de los payloads propios</h2>
+            <div class="h4 @(_batch.TieneIncidenciasResultado ? "text-danger" : _batch.EntregaCompleta ? "text-success" : "text-body")">@_batch.ResumenResultado</div>
+            @if (!string.IsNullOrEmpty(_batch.DetalleResultado))
+            { <div class="mb-2">@_batch.DetalleResultado</div> }
+            @if (_batch.Resultado.ErroresHeredados > 0)
+            { <div class="alert alert-warning py-2">Errores heredados: @_batch.Resultado.DetalleHeredados</div> }
+            @if (_payloads.Any())
+            {
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-2">
+                        <thead><tr><th>Destino</th><th>Preparados</th><th>Envíos confirmados</th><th>Simulados</th><th>Pendientes / reintento</th><th>Errores HTTP / transporte</th><th>Bloqueados</th></tr></thead>
+                        <tbody>
+                            @foreach (var destino in _payloads.GroupBy(p => p.EndpointID_Destino))
+                            {
+                                <tr>
+                                    <td>@NombreEndpoint(destino.Key)</td>
+                                    <td>@destino.Count()</td>
+                                    <td class="fw-semibold">@destino.Count(p => p.Estado == "ENVIADO")</td>
+                                    <td>@destino.Count(p => p.Estado == "SIMULADO")</td>
+                                    <td>@destino.Count(p => p.Estado is "PENDIENTE" or "REINTENTO")</td>
+                                    <td>@destino.Count(p => p.Estado == "ERROR")</td>
+                                    <td>@destino.Count(p => p.Estado == "BLOQUEADO")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            <p class="small text-muted mb-0">
+                Se cuentan entregas (payloads), no empleados ni filas de staging. «Confirmado» significa que el transporte registró éxito;
+                no sustituye una lectura de verificación del destino. El estado mostrado es el actual de los payloads originados en este lote,
+                aunque otra ejecución los haya despachado. «Sin diferencias» se limita a los campos comparados.
+                Las altas/modificaciones preparadas todavía no acreditan su aplicación.
+            </p>
+            <details class="mt-3" open>
+                <summary>Despachos observados durante esta ejecución</summary>
+                <p class="small text-muted">Cada fila es un evento sobre un payload; no representa otro empleado. El origen distingue propios y heredados. INICIADO sin cierre no acredita entrega.</p>
+                @if (_despachos.Count > 0)
+                {
+                    <div class="table-responsive"><table class="table table-sm">
+                        <thead><tr><th>Payload</th><th>Lote de origen</th><th>Ámbito</th><th>Destino</th><th>Resultado observado</th><th>HTTP</th><th>Detalle</th></tr></thead>
+                        <tbody>@foreach (var d in _despachos)
+                        {
+                            <tr>
+                                <td>#@d.OutboundID</td><td><a href="/logs/@d.LoteID_Origen">@d.LoteID_Origen</a></td>
+                                <td>@(d.EsHeredado ? "Heredado" : "Propio")</td><td>@NombreEndpoint(d.EndpointID_Destino)</td>
+                                <td>@d.Resultado
+                                    @if (d.Reconstruido) { <div class="small text-muted">Reconstruido del log · alcance parcial</div> }
+                                    else { <div class="small text-muted">@d.FechaInicio.LocalFmt("dd/MM HH:mm:ss") → @d.FechaFin.LocalFmt("HH:mm:ss")</div> }
+                                </td>
+                                <td>@(d.HTTP_StatusCode?.ToString() ?? "—")</td><td class="small">@d.Detalle</td>
+                            </tr>
+                        }</tbody>
+                    </table></div>
+                }
+                @if (_steps.Any(s => s.NombrePaso == "OUTBOUND_DISPATCH" && !_despachos.Any(d => !d.Reconstruido && d.StepID == s.StepID)))
+                { <p class="small text-muted">Sin auditoría completa para uno o más pasos: solo se reconstruyen referencias explícitas verificables del log; el resto del alcance es desconocido. No se infieren tiempos ni intentos históricos.</p> }
+                else if (_despachos.Count == 0) { <p class="small text-muted">No hay despachos registrados.</p> }
+            </details>
+            <details class="small text-muted mt-3">
+                <summary>Métricas técnicas de lectura y staging</summary>
+                <div class="mt-2">
+                    Recibidos: @(_filas.Any(f => f.Tipo == "inbound") ? _filas.Where(f => f.Tipo == "inbound").Sum(f => f.Entrada ?? 0) : _batch.RegistrosRecibidos) ·
+                    Filas insertadas en staging: @_batch.TotalRegistrosProcesados ·
+                    Nuevos en ingesta: @_batch.RegistrosNuevos · Modificados en ingesta: @_batch.RegistrosModificados ·
+                    Sin cambios en ingesta: @_batch.RegistrosSinCambios
+                </div>
+                <div>Incluye fuentes, consultas auxiliares y fotografías del destino; no representa actualizaciones realizadas.</div>
+            </details>
+        </div>
+    </div>
+
+    @* ── PIPELINE: el rastro del lote en orden de ejecución. Cada renglón es un
+        paso (inbound por endpoint, transform, salida) con su embudo de registros;
+        al hacer clic se expande el detalle de ese paso (páginas, registros en
+        staging, payloads producidos, entregas). Sin tabs: cada dato una sola vez. *@
+    <div class="flex-grow-1" style="min-height: 0; overflow-y: auto;">
+
+        @if (_filas.Any())
+        {
+            <div class="small text-muted mb-2">
+                <i class="bi bi-diagram-2 me-1"></i>@string.Join("  →  ", _filas.Select(EtiquetaFlujo))
+            </div>
+
+            <div class="card border-0 shadow-sm">
+                <div class="card-body p-0">
+                    <table class="table table-sm mb-0 align-middle">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Paso</th><th>Detalle</th>
+                                <th class="text-center">Entrada → Salida</th>
+                                <th class="text-center">Descart.</th>
+                                <th class="text-center">Unidades</th>
+                                <th class="text-center">Duración</th>
+                                <th>Estado</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var f in _filas)
+                            {
+                                var abierto = _pasoAbierto == f.Key;
+                                <tr class="@(_pasoAbierto == f.Key ? "table-active" : "")" style="@(f.TienePanel ? "cursor:pointer" : "")"
+                                    @onclick="() => TogglePaso(f)">
+                                    <td class="fw-semibold">
+                                        @if (f.TienePanel)
+                                        {
+                                            <i class="bi @(abierto ? "bi-chevron-down" : "bi-chevron-right") me-1 text-muted"></i>
+                                        }
+                                        <i class="bi @f.Icono me-1"></i>@f.Nombre
+                                    </td>
+                                    <td class="small text-muted" title="@f.Detalle">@f.Detalle</td>
+                                    <td class="text-center">
+                                        @(f.Entrada?.ToString() ?? "—")
+                                        <i class="bi bi-arrow-right-short text-muted"></i>
+                                        <span class="fw-semibold">@(f.Salida?.ToString() ?? "—")</span>
+                                    </td>
+                                    <td class="text-center text-muted">@(f.Descartados > 0 ? f.Descartados.ToString() : "—")</td>
+                                    <td class="text-center small">@f.Conteo</td>
+                                    <td class="text-center small">@FmtDuracion(f.DuracionMs)</td>
+                                    <td>
+                                        <span class="badge @BadgeStep(f.Estado)" title="@(string.IsNullOrEmpty(f.Error) ? null : f.Error)">@f.Estado</span>
+                                        @if (!string.IsNullOrEmpty(f.Error))
+                                        {
+                                            <div class="small text-danger text-truncate" style="max-width: 260px;" title="@f.Error">@f.Error</div>
+                                        }
+                                    </td>
+                                </tr>
+
+                                @if (abierto && f.TienePanel)
+                                {
+                                    <tr>
+                                        <td colspan="7" class="bg-light border-top">
+                                            @if (f.Tipo == "inbound")
+                                            {
+                                                <div class="p-3 nf-panel">
+                                                    <h6 class="text-muted small text-uppercase mb-2">Páginas (transporte)</h6>
+                                                    <table class="table table-sm mb-0 bg-white">
+                                                        <thead class="table-light">
+                                                            <tr><th>Página</th><th>HTTP</th><th>Recib.</th><th>Nuevos</th><th>Modif.</th><th>Sin camb.</th><th>Insert.</th><th>Duración</th><th>Estado</th></tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            @foreach (var p in _paginas.Where(x => x.EndpointID == f.EndpointID).OrderBy(x => x.NumeroPagina))
+                                                            {
+                                                                <tr>
+                                                                    <td class="small">página @p.NumeroPagina</td>
+                                                                    <td class="small">@(p.HTTP_StatusCode?.ToString() ?? "—")</td>
+                                                                    <td class="small">@SumOrDash(p.RegistrosRecibidos)</td>
+                                                                    <td class="small text-success">@SumOrDash(p.RegistrosNuevos)</td>
+                                                                    <td class="small text-warning">@SumOrDash(p.RegistrosModificados)</td>
+                                                                    <td class="small text-muted">@SumOrDash(p.RegistrosSinCambios)</td>
+                                                                    <td class="small">@p.RegistrosPagina</td>
+                                                                    <td class="small">@FmtDuracion(p.Duracion_Ms)</td>
+                                                                    <td>
+                                                                        <span class="badge @BadgeStep(p.Estado)">@p.Estado</span>
+                                                                        @if (!string.IsNullOrEmpty(p.DetalleError))
+                                                                        {
+                                                                            <div class="small text-danger text-truncate" style="max-width: 320px;" title="@p.DetalleError">@p.DetalleError</div>
+                                                                        }
+                                                                    </td>
+                                                                </tr>
+                                                            }
+                                                        </tbody>
+                                                    </table>
+
+                                                    <h6 class="text-muted small text-uppercase mt-3 mb-2">Registros en staging (datos)</h6>
+                                                    @if (!Mode.EsDesarrollo)
+                                                    {
+                                                        <div class="alert alert-secondary py-2 small mb-0">
+                                                            <i class="bi bi-lock me-1"></i>Los registros solo se muestran en Modo Desarrollo.
+                                                        </div>
+                                                    }
+                                                    else if (GrupoDe(f.EndpointID!.Value) is { Filas.Count: > 0 } grupo)
+                                                    {
+                                                        <div class="d-flex justify-content-between align-items-center mb-1">
+                                                            <span class="text-muted small">
+                                                                @(grupo.Filas.Count < grupo.TotalEndpoint
+                                                                    ? $"mostrando {grupo.Filas.Count} de {grupo.TotalEndpoint}"
+                                                                    : $"{grupo.TotalEndpoint} registro(s)")
+                                                            </span>
+                                                            <button class="btn btn-sm btn-outline-success" @onclick="() => ExportarCsvAsync(f.EndpointID!.Value)" @onclick:stopPropagation>
+                                                                <i class="bi bi-filetype-csv me-1"></i>Exportar a CSV
+                                                            </button>
+                                                        </div>
+                                                        <div class="nf-scroll-x bg-white border rounded" style="max-height: 320px; overflow: auto;">
+                                                            <table class="table table-sm table-hover mb-0 align-middle" style="white-space: nowrap;">
+                                                                <thead class="table-light" style="position: sticky; top: 0;">
+                                                                    <tr>
+                                                                        <th class="nf-pin-col">#</th>
+                                                                        @if (grupo.Filas.Any(x => !string.IsNullOrEmpty(x.TipoNovedad))) { <th>Novedad</th> }
+                                                                        @if (grupo.Filas.Any(x => !string.IsNullOrEmpty(x.TenantId))) { <th>Tenant</th> }
+                                                                        @foreach (var col in grupo.Columnas) { <th>@col</th> }
+                                                                    </tr>
+                                                                </thead>
+                                                                <tbody>
+                                                                    @foreach (var fila in grupo.Filas)
+                                                                    {
+                                                                        <tr>
+                                                                            <td class="text-muted small nf-pin-col">@fila.StagingID</td>
+                                                                            @if (grupo.Filas.Any(x => !string.IsNullOrEmpty(x.TipoNovedad)))
+                                                                            {
+                                                                                <td><span class="badge @BadgeNovedad(fila.TipoNovedad ?? "FULL")">@(fila.TipoNovedad ?? "FULL")</span></td>
+                                                                            }
+                                                                            @if (grupo.Filas.Any(x => !string.IsNullOrEmpty(x.TenantId)))
+                                                                            {
+                                                                                <td class="small">@fila.TenantId</td>
+                                                                            }
+                                                                            @foreach (var col in grupo.Columnas)
+                                                                            {
+                                                                                var val = fila.Campos.TryGetValue(col, out var v) ? v : "";
+                                                                                <td class="small"><span class="nf-cell-trunc d-block" title="@val">@val</span></td>
+                                                                            }
+                                                                        </tr>
+                                                                    }
+                                                                </tbody>
+                                                            </table>
+                                                        </div>
+                                                    }
+                                                    else
+                                                    {
+                                                        var pgs   = _paginas.Where(x => x.EndpointID == f.EndpointID).ToList();
+                                                        var reci  = pgs.Sum(x => x.RegistrosRecibidos);
+                                                        var sinC  = pgs.Sum(x => x.RegistrosSinCambios);
+                                                        <div class="alert alert-info py-2 small mb-0">
+                                                            <i class="bi bi-info-circle me-1"></i>
+                                                            @if (reci > 0 && sinC >= reci)
+                                                            {
+                                                                <text>Se recibieron @reci registro(s) de la API y todos ya existían sin cambios (modo incremental), por lo que no se insertó ninguno.</text>
+                                                            }
+                                                            else if (reci > 0)
+                                                            {
+                                                                <text>Se recibieron @reci registro(s); @sinC sin cambios. No se insertaron filas nuevas en staging.</text>
+                                                            }
+                                                            else
+                                                            {
+                                                                <text>No se recibieron registros de la API para este endpoint en este lote.</text>
+                                                            }
+                                                        </div>
+                                                    }
+                                                </div>
+                                            }
+                                            else if (f.EsTransform)
+                                            {
+                                                <div class="p-3 nf-panel">
+                                                    @* Ledger por entidad de la reconciliación: una fila
+                                                       por cada izquierda procesada + C4 del destino.
+                                                       La clave de negocio puede contener PII: se muestra
+                                                       solo en Modo Desarrollo. *@
+                                                    @{
+                                                        // Acotar el ledger a la reconciliación de ESTE paso: sin esto los
+                                                        // tres transforms despliegan las mismas entidades (todas las del lote).
+                                                        var recIdPaso  = f.RecID;
+                                                        var filasRecon = _reconDetalle
+                                                            .Where(d => recIdPaso is null || d.ReconciliacionID == recIdPaso)
+                                                            .ToList();
+                                                    }
+                                                    @if (filasRecon.Any())
+                                                    {
+                                                        <h6 class="text-muted small text-uppercase mb-2">@(recIdPaso is null ? "Reconciliación · todas las entidades del lote" : "Reconciliación · entidades de este paso")</h6>
+                                                        <p class="small text-muted">@(recIdPaso is null ? "No se pudo acotar el ledger a este paso: se muestran todas las reconciliaciones del lote. La clasificación decide la acción; no confirma su entrega." : "La clasificación decide la acción; no confirma su entrega.")</p>
+                                                        @* Leyenda: cada entidad se clasifica en una clase y esa clase
+                                                           decide la acción del motor. Se explicita para que el ledger
+                                                           se lea sin depender del texto al pie de página. *@
+                                                        <div class="d-flex flex-wrap align-items-center gap-2 mb-2 small text-muted">
+                                                            <span>Cada entidad se clasifica y esa clase decide la acción:</span>
+                                                            <span class="badge bg-success">Alta (C1)</span>
+                                                            <span class="badge bg-warning text-dark">Modificación (C3)</span>
+                                                            <span class="badge bg-info text-dark">Destino sin claves (C6)</span>
+                                                            <span class="badge bg-light text-dark border">Sin cambio (C2)</span>
+                                                            <span class="badge bg-secondary">No tocar (C4)</span>
+                                                            <span class="badge bg-danger">Cuarentena (C5/C7)</span>
+                                                            <span class="badge bg-secondary">Descartado (filtro)</span>
+                                                        </div>
+                                                        <div class="nf-scroll-x bg-white border rounded mb-3" style="max-height: 320px; overflow: auto;">
+                                                            <table class="table table-sm mb-0 align-middle" style="white-space: nowrap;">
+                                                                <thead class="table-light" style="position: sticky; top: 0;">
+                                                                    <tr>
+                                                                        @if (Mode.EsDesarrollo) { <th>Clave</th> }
+                                                                        <th>Clasificación</th>
+                                                                        <th>Acción</th>
+                                                                        <th>Destino</th>
+                                                                        <th>Motivo</th>
+                                                                    </tr>
+                                                                </thead>
+                                                                <tbody>
+                                                                    @{
+                                                                        // Los C4 ("no tocar") son informativos: existen en el
+                                                                        // destino pero el origen no los reportó en este lote. Se
+                                                                        // colapsan para que destaquen las filas accionables (C1/C3/C6).
+                                                                        var c4Rows      = filasRecon.Where(d => d.Codigo == "C4").ToList();
+                                                                        var visibleRows = filasRecon.Where(d => d.Codigo != "C4").ToList();
+                                                                        var colSpan     = Mode.EsDesarrollo ? 5 : 4;
+                                                                    }
+                                                                    @foreach (var d in visibleRows)
+                                                                    {
+                                                                        <tr>
+                                                                            @if (Mode.EsDesarrollo)
+                                                                            {
+                                                                                <td class="small text-muted">@(string.IsNullOrEmpty(d.ClaveNegocio) ? "—" : d.ClaveNegocio)</td>
+                                                                            }
+                                                                            <td><span class="badge @BadgeRecon(d.Codigo)">@EtiquetaRecon(d.Codigo)</span></td>
+                                                                            <td class="small">@d.Accion</td>
+                                                                            <td class="small">@(d.EndpointID_Destino is int ep ? NombreEndpoint(ep) : "—")</td>
+                                                                            <td class="small text-muted">@d.Motivo</td>
+                                                                        </tr>
+                                                                    }
+                                                                    @if (c4Rows.Any())
+                                                                    {
+                                                                        <tr>
+                                                                            <td colspan="@colSpan" class="p-0 border-top">
+                                                                                <button class="btn btn-link btn-sm text-decoration-none px-3 py-2" @onclick="() => _c4Expandido = !_c4Expandido">
+                                                                                    <i class="bi @(_c4Expandido ? "bi-chevron-down" : "bi-chevron-right")"></i>
+                                                                                    @c4Rows.Count entidades existen en el destino pero el origen no las reportó (no tocar)
+                                                                                </button>
+                                                                            </td>
+                                                                        </tr>
+                                                                        @if (_c4Expandido)
+                                                                        {
+                                                                            @foreach (var d in c4Rows)
+                                                                            {
+                                                                                <tr>
+                                                                                    @if (Mode.EsDesarrollo)
+                                                                                    {
+                                                                                        <td class="small text-muted">@(string.IsNullOrEmpty(d.ClaveNegocio) ? "—" : d.ClaveNegocio)</td>
+                                                                                    }
+                                                                                    <td><span class="badge @BadgeRecon(d.Codigo)">@EtiquetaRecon(d.Codigo)</span></td>
+                                                                                    <td class="small">@d.Accion</td>
+                                                                                    <td class="small">@(d.EndpointID_Destino is int ep ? NombreEndpoint(ep) : "—")</td>
+                                                                                    <td class="small text-muted">@d.Motivo</td>
+                                                                                </tr>
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                    @if (!visibleRows.Any() && !c4Rows.Any())
+                                                                    {
+                                                                        <tr><td colspan="@colSpan" class="small text-muted px-3 py-2">Sin entidades.</td></tr>
+                                                                    }
+                                                                </tbody>
+                                                            </table>
+                                                        </div>
+                                                    }
+
+                                                    <h6 class="text-muted small text-uppercase mb-2">@(f.RecID is null ? "Payloads del lote para este destino (todos si el paso no identifica destino)" : "Payloads del lote para los destinos de esta reconciliación (JSON)")</h6>
+                                                    <p class="small text-muted">Si varias reconciliaciones comparten destino, esta vista incluye sus payloads; no acredita un productor exclusivo.</p>
+                                                    @if (!Mode.EsDesarrollo)
+                                                    {
+                                                        <div class="alert alert-secondary py-2 small mb-0">
+                                                            <i class="bi bi-lock me-1"></i>El contenido de los payloads solo se muestra en Modo Desarrollo.
+                                                        </div>
+                                                    }
+                                                    else if (PayloadsDeReconciliacion(f.RecID, f.Destino) is { Count: > 0 } payloadList)
+                                                    {
+                                                        @foreach (var pl in payloadList)
+                                                        {
+                                                            <div class="border rounded bg-white mb-2">
+                                                                <div class="d-flex justify-content-between align-items-center px-2 py-1 border-bottom bg-light">
+                                                                    <span class="small fw-semibold">Payload #@pl.OutboundID · @NombreEndpoint(pl.EndpointID_Destino) · @pl.PayloadJSON.Length chars</span>
+                                                                    <button class="btn btn-sm btn-outline-primary py-0" @onclick="() => DescargarJsonAsync(pl)" @onclick:stopPropagation>
+                                                                        <i class="bi bi-download me-1"></i>Descargar .json
+                                                                    </button>
+                                                                </div>
+                                                                <pre class="small mb-0 p-2" style="max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-all;">@VistaPrevia(pl.PayloadJSON)</pre>
+                                                            </div>
+                                                        }
+                                                    }
+                                                    else
+                                                    {
+                                                        <div class="alert alert-info py-2 small mb-0">
+                                                            <i class="bi bi-info-circle me-1"></i>@(f.RecID is null ? "No hay payloads registrados para este lote/destino. Consulte la reconciliación y el estado de los pasos para conocer el motivo." : "No hay payloads vinculables por destino a esta reconciliación. Consulte su ledger y los errores del paso.")
+                                                        </div>
+                                                    }
+                                                </div>
+                                            }
+                                            else @* salida (dispatch) *@
+                                            {
+                                                <div class="p-3 nf-panel">
+                                                    <h6 class="text-muted small text-uppercase mb-2">Entregas al destino</h6>
+                                                    @if (PayloadsDe(f.Destino) is { Count: > 0 } payloadList)
+                                                    {
+                                                        <table class="table table-sm mb-0 bg-white">
+                                                            <thead class="table-light">
+                                                                <tr><th>Payload</th><th>Destino</th><th>Estado</th><th>Intentos</th><th>HTTP</th>@if (Mode.EsDesarrollo) { <th>Respuesta</th> }<th>Enviado</th></tr>
+                                                            </thead>
+                                                            <tbody>
+                                                                @foreach (var pl in payloadList)
+                                                                {
+                                                                    <tr>
+                                                                        <td class="small">#@pl.OutboundID</td>
+                                                                        <td class="small">@NombreEndpoint(pl.EndpointID_Destino)</td>
+                                                                        <td><span class="badge @BadgeEntrega(pl.Estado)">@pl.Estado</span>
+                                                                        @if (pl.Estado == "BLOQUEADO") { <div class="small text-danger">@pl.MotivoBloqueo</div><small>@pl.FechaBloqueo.LocalFmt("dd/MM HH:mm:ss")</small> }
+                                                                        </td>
+                                                                        <td class="small">@pl.Intentos</td>
+                                                                        <td class="small">@(pl.HTTP_StatusCode?.ToString() ?? "—")</td>
+                                                                        @if (Mode.EsDesarrollo)
+                                                                        {
+                                                                            <td class="small text-truncate" style="max-width: 320px;" title="@(pl.RespuestaDestino ?? pl.DetalleError)">@(pl.RespuestaDestino ?? pl.DetalleError ?? "—")</td>
+                                                                        }
+                                                                        <td class="small">@pl.FechaEnvio.LocalFmt("dd/MM HH:mm:ss")</td>
+                                                                    </tr>
+                                                                }
+                                                            </tbody>
+                                                        </table>
+                                                    }
+                                                    else
+                                                    {
+                                                        <div class="alert alert-info py-2 small mb-0">
+                                                            <i class="bi bi-info-circle me-1"></i>No hubo payloads para entregar en este lote.
+                                                        </div>
+                                                    }
+                                                </div>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <p class="text-muted small mt-2">
+                <i class="bi bi-info-circle me-1"></i>Entrada → Salida: unidades que procesó el paso (inbound: registros recibidos → insertados en staging;
+                transform: entidades consolidadas → encoladas; salida: payloads procesados → enviados o simulados). En REAL puede incluir pendientes de otros lotes del mismo destino; SIMULACIÓN solo procesa el lote actual. "Unidades": payloads o archivos resultantes.
+                En un transform de reconciliación la cuenta cierra así: <code>Entrada = Salida + Descart. + no entregados</code>, y el Detalle
+                trae el desglose por clase (<code>[C1:1, C2:1]</code>), las omitidas, la cuarentena y los <code>C4(no-tocar)</code> del destino.
+                El panel incluye el ledger de la reconciliación de ese paso (o el global del lote si no se pudo acotar) con el código, la acción, el destino y el motivo de cada entidad.
+                Haga clic en un renglón para ver el detalle de ese paso.
+            </p>
+        }
+        else
+        {
+            <div class="alert alert-secondary border-0 shadow-sm">Este lote no registró pasos de ejecución.</div>
+        }
+    </div>
+}
+</div>
+
+@code {
+    [Parameter] public long LoteId { get; set; }
+
+    bool _loading = true;
+    string? _pasoAbierto;
+    LogBatch? _batch;
+    ConfigInterface? _iface; // configuración actual: sólo nombres orientativos, no evidencia histórica
+    List<LogStep> _steps = new();
+    List<LogPagina> _paginas = new();
+    List<LotePayload> _payloads = new();
+    List<OutboundDespacho> _despachos = new();
+    StagingDetalleLote? _staging;
+    List<ReconciliacionDetalle> _reconDetalle = new();
+    bool _c4Expandido; // colapsa por defecto los C4 "no tocar" del ledger
+    Dictionary<int, string> _nombresEndpoint = new();
+    Dictionary<int, string> _nombresRecon = new(); // ReconciliacionID → nombre de entidad (título del Transform)
+    List<PasoFila> _filas = new();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _loading = true;
+        _c4Expandido = false;
+        _iface = null;
+        _batch     = await Repo.GetBatchAsync(LoteId);
+        if (_batch is not null)
+        {
+            _steps   = await Repo.GetBatchStepsAsync(LoteId);
+            _despachos = await Repo.GetDespachosLoteAsync(LoteId);
+            _paginas = await Repo.GetBatchPaginasAsync(LoteId);
+
+            // Payloads del lote: en modo Cliente se traen solo las trazas de entrega
+            // (estado/HTTP/errores), nunca el contenido — que son datos personales.
+            _payloads = await Repo.GetLotePayloadsAsync(LoteId, includePayload: Mode.EsDesarrollo);
+
+            // En modo Cliente NO se traen las filas de staging (limit=0: solo conteos).
+            int limiteStaging = Mode.EsCliente ? 0 : 100;
+            _staging = await Repo.GetStagingDetalleLoteAsync(LoteId, limit: limiteStaging);
+
+            // Ledger por entidad de cada paso Reconcile del lote (para el panel del transform).
+            _reconDetalle = await Repo.GetReconciliacionDetalleAsync(LoteId);
+
+            // Configuración actual para nombres; no permite deducir el productor histórico.
+            if (_batch.InterfaceID is int ifaceID)
+                _iface = await Repo.GetInterfaceAsync(ifaceID);
+
+            // Nombres de reconciliación (Empleado, Familiares, Domicilio, …) para titular cada
+            // Transform con la entidad que procesa. Se toman del ledger y de los pasos configurados.
+            _nombresRecon = new Dictionary<int, string>();
+            foreach (var rid in _reconDetalle.Select(d => d.ReconciliacionID)
+                         .Concat(_iface?.Steps.Where(s => s.ReconciliacionID.HasValue)
+                                       .Select(s => s.ReconciliacionID!.Value) ?? Enumerable.Empty<int>())
+                         .Distinct())
+            {
+                var rc = await Repo.GetReconciliacionPorIdAsync(rid);
+                if (rc is not null && !string.IsNullOrEmpty(rc.Nombre)) _nombresRecon[rid] = rc.Nombre;
+            }
+
+            var todosEndpoints = await Repo.GetAllEndpointsAsync();
+            _nombresEndpoint = todosEndpoints
+                .GroupBy(e => e.EndpointID)
+                .ToDictionary(g => g.Key, g => g.First().NombreEndpoint);
+            if (_staging?.Grupos is not null)
+                foreach (var g in _staging.Grupos)
+                    if (!_nombresEndpoint.ContainsKey(g.EndpointID) && !string.IsNullOrEmpty(g.NombreEndpoint))
+                        _nombresEndpoint[g.EndpointID] = g.NombreEndpoint;
+
+            ConstruirPipeline();
+        }
+        _loading = false;
+    }
+
+    // ── Arma los renglones del pipeline en orden de ejecución ─────────────────
+    void ConstruirPipeline()
+    {
+        var filas = new List<PasoFila>();
+
+        // Un renglón inbound por endpoint (agregado de sus páginas).
+        foreach (var g in _paginas.GroupBy(p => p.EndpointID))
+        {
+            var paginas = g.ToList();
+            var nombre  = NombreEndpoint(g.Key);
+            // Orden: el PasoNumero del primer INBOUND_PAGE de este endpoint
+            // (el contexto del step trae el nombre); fallback: orden de aparición.
+            var ord = _steps
+                .Where(s => s.NombrePaso.StartsWith("INBOUND_PAGE_")
+                            && (s.ContextoPayload?.Contains(nombre) ?? false))
+                .Select(s => (int?)s.PasoNumero).Min()
+                ?? (int)paginas.Min(x => x.PaginacionID);
+
+            filas.Add(new PasoFila
+            {
+                Key        = "in-" + g.Key,
+                Tipo       = "inbound",
+                EndpointID = g.Key,
+                Orden      = ord,
+                Icono      = "bi-box-arrow-in-down",
+                Nombre     = "Inbound · " + nombre,
+                Etiqueta   = nombre,
+                Detalle    = $"{SumOrDash(g.Sum(x => x.RegistrosRecibidos))} recibidos · " +
+                             $"{SumOrDash(g.Sum(x => x.RegistrosNuevos))} nuevos · " +
+                             $"{SumOrDash(g.Sum(x => x.RegistrosModificados))} modif. · " +
+                             $"{SumOrDash(g.Sum(x => x.RegistrosSinCambios))} sin camb.",
+                Entrada    = g.Sum(x => x.RegistrosRecibidos),
+                Salida     = g.Sum(x => x.RegistrosPagina),
+                Conteo     = $"{paginas.Count} pág.",
+                DuracionMs = g.Sum(x => x.Duracion_Ms ?? 0),
+                Estado     = paginas.Any(x => x.Estado == "ERROR") ? "ERROR" : "COMPLETADO",
+                Error      = paginas.FirstOrDefault(x => x.Estado == "ERROR")?.DetalleError,
+                TienePanel = true,
+            });
+        }
+
+        // Un renglón por paso no-inbound (transform, salida, sync tenants, auth refresh).
+        foreach (var s in _steps.Where(x => !x.NombrePaso.StartsWith("INBOUND_PAGE_")))
+        {
+            var esTransform = s.NombrePaso.StartsWith("TRANSFORM_");
+            var esSalida    = s.NombrePaso == "OUTBOUND_DISPATCH";
+            var recID       = esTransform ? ReconciliacionDePaso(s) : (int?)null;
+            filas.Add(new PasoFila
+            {
+                Key            = "st-" + s.StepID,
+                Tipo           = "step",
+                Paso           = s,
+                EsTransform    = esTransform,
+                RecID          = recID,
+                Destino        = DestinoDePaso(s),
+                Orden          = s.PasoNumero,
+                Icono          = IconoPaso(s.NombrePaso),
+                Nombre         = NombrePasoBonito(s.NombrePaso) + (NombreRecon(recID) is string rn ? " · " + rn : ""),
+                Etiqueta       = NombrePasoCorto(s.NombrePaso),
+                Detalle        = DetallePaso(s),
+                Entrada        = s.RegistrosEntrada,
+                Salida         = s.RegistrosSalida,
+                Descartados    = s.RegistrosDescartados,
+                Conteo         = esTransform ? $"{SumOrDash(s.RegistrosAfectados)} payload(s)"
+                                 : esSalida  ? $"{SumOrDash(s.RegistrosAfectados)} enviado(s)" : "",
+                DuracionMs     = s.Duracion_Ms ?? 0,
+                Estado         = s.EstadoPaso,
+                Error          = s.DetalleError,
+                TienePanel     = esTransform || esSalida,
+            });
+        }
+
+        _filas = filas.OrderBy(f => f.Orden).ThenBy(f => f.Key).ToList();
+    }
+
+    class PasoFila
+    {
+        public string Key = "";
+        public string Tipo = "step";          // "inbound" | "step"
+        public int    Orden;
+        public string Icono = "", Nombre = "", Detalle = "", Etiqueta = "", Conteo = "";
+        public int?   Entrada, Salida, Descartados;
+        public int    DuracionMs;
+        public string Estado = "";
+        public string? Error;
+        public int?   EndpointID;             // renglón inbound
+        public LogStep? Paso;                 // renglón step
+        public bool   EsTransform;
+        public int?   RecID;                  // reconciliación que ejecutó el transform (si se pudo acotar)
+        public int?   Destino;                // endpoint destino del step (si el log lo registra)
+        public bool   TienePanel;
+    }
+
+    void TogglePaso(PasoFila f)
+    {
+        if (f.TienePanel)
+            _pasoAbierto = _pasoAbierto == f.Key ? null : f.Key;
+    }
+
+    string EtiquetaFlujo(PasoFila f) => $"{f.Etiqueta} ({f.Salida ?? 0})";
+
+    // ── Drill-downs ───────────────────────────────────────────────────────────
+    StagingGrupoEndpoint? GrupoDe(int endpointID) =>
+        _staging?.Grupos.FirstOrDefault(x => x.EndpointID == endpointID);
+
+    // Payloads del destino del paso; si el log no registró destino (lotes antiguos)
+    // o el lote tiene un solo destino, muestra los del lote.
+    List<LotePayload> PayloadsDe(int? destino) =>
+        _payloads.Where(p => destino is null || p.EndpointID_Destino == destino).ToList();
+
+    // Nombre de la entidad (reconciliación) para titular el Transform; null si no se conoce.
+    string? NombreRecon(int? id) =>
+        id is int v && _nombresRecon.TryGetValue(v, out var n) ? n : null;
+
+    // Asociación por destino, no por identidad del productor: dos reconciliaciones pueden compartirlo.
+    // Sin recID se conserva el destino explícito del paso, si está registrado.
+    List<LotePayload> PayloadsDeReconciliacion(int? recID, int? destino)
+    {
+        if (recID is null) return PayloadsDe(destino);
+        var destinos = _reconDetalle
+            .Where(d => d.ReconciliacionID == recID && d.Accion == "ENQUEUE" && d.EndpointID_Destino.HasValue)
+            .Select(d => d.EndpointID_Destino!.Value).Distinct().ToHashSet();
+        return _payloads.Where(p => destinos.Contains(p.EndpointID_Destino)).ToList();
+    }
+
+    static int? DestinoDePaso(LogStep s)
+    {
+        var m = Regex.Match(s.ContextoPayload ?? "", @"EndpointID destino: (\d+)");
+        return m.Success ? int.Parse(m.Groups[1].Value) : null;
+    }
+
+    // Sólo el token del log acredita qué reconciliación ejecutó el paso.
+    // La configuración actual puede haber cambiado desde un lote histórico.
+    static int? ReconciliacionDePaso(LogStep? paso)
+    {
+        var m = Regex.Match(paso?.ContextoPayload ?? "", @"\brec=(\d+)\b");
+        return m.Success && int.TryParse(m.Groups[1].Value, out var id) ? id : null;
+    }
+
+    const int MaxVistaPrevia = 4000;
+    string VistaPrevia(string json)
+    {
+        if (string.IsNullOrEmpty(json)) return "";
+        var pretty = json;
+        try
+        {
+            using var d = JsonDocument.Parse(json);
+            pretty = JsonSerializer.Serialize(d.RootElement, new JsonSerializerOptions { WriteIndented = true });
+        }
+        catch { /* payload no-JSON: mostrar crudo */ }
+        return pretty.Length > MaxVistaPrevia
+            ? pretty[..MaxVistaPrevia] + $"\n… ({pretty.Length - MaxVistaPrevia} chars más — use 'Descargar .json')"
+            : pretty;
+    }
+
+    async Task DescargarJsonAsync(LotePayload pl)
+    {
+        var base64   = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(pl.PayloadJSON));
+        var fileName = $"payload_{pl.OutboundID}_lote{LoteId}.json";
+        await JS.InvokeVoidAsync("integrarhDownloadFile", fileName, base64, "application/json");
+    }
+
+    // ── Exportación a CSV del staging (SOLO Modo Desarrollo) ──────────────────
+    async Task ExportarCsvAsync(int endpointID)
+    {
+        var grupo = GrupoDe(endpointID);
+        if (grupo is null || !grupo.Filas.Any())
+            return;
+
+        // Exporta TODAS las filas (la grilla muestra topes de 100).
+        var full  = await Repo.GetStagingDetalleLoteAsync(LoteId, limit: int.MaxValue);
+        grupo     = full.Grupos.FirstOrDefault(g => g.EndpointID == endpointID) ?? grupo;
+        if (grupo is null || !grupo.Filas.Any())
+            return;
+
+        var csv      = ConstruirCsv(grupo);
+        var base64   = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(csv));
+        var fileName = $"staging_lote{LoteId}_{SanitizarNombreArchivo(NombreEndpoint(endpointID))}.csv";
+
+        await JS.InvokeVoidAsync("integrarhDownloadFile", fileName, base64, "text/csv");
+    }
+
+    static string ConstruirCsv(StagingGrupoEndpoint g)
+    {
+        bool incNovedad = g.Filas.Any(f => !string.IsNullOrEmpty(f.TipoNovedad));
+        bool incTenant  = g.Filas.Any(f => !string.IsNullOrEmpty(f.TenantId));
+
+        var sb = new StringBuilder();
+        sb.Append('\uFEFF'); // BOM UTF-8 para que Excel abra bien los acentos
+
+        var header = new List<string> { "StagingID" };
+        if (incNovedad) header.Add("Novedad");
+        if (incTenant)  header.Add("Tenant");
+        header.AddRange(g.Columnas);
+        sb.Append(string.Join(",", header.Select(EscaparCsv))).Append("\r\n");
+
+        foreach (var f in g.Filas)
+        {
+            var celdas = new List<string?> { f.StagingID.ToString() };
+            if (incNovedad) celdas.Add(f.TipoNovedad ?? "FULL");
+            if (incTenant)  celdas.Add(f.TenantId ?? "");
+            foreach (var col in g.Columnas)
+                celdas.Add(f.Campos.TryGetValue(col, out var v) ? v : "");
+            sb.Append(string.Join(",", celdas.Select(EscaparCsv))).Append("\r\n");
+        }
+
+        return sb.ToString();
+    }
+
+    static string EscaparCsv(string? field)
+    {
+        var s = field ?? "";
+        if (s.IndexOfAny(new[] { ',', '"', '\r', '\n' }) >= 0)
+            return "\"" + s.Replace("\"", "\"\"") + "\"";
+        return s;
+    }
+
+    static string SanitizarNombreArchivo(string nombre)
+    {
+        if (string.IsNullOrWhiteSpace(nombre)) return "endpoint";
+        var chars = nombre.Select(c =>
+            (char.IsLetterOrDigit(c) || c == '.' || c == '_' || c == '-') ? c : '_');
+        return new string(chars.ToArray());
+    }
+
+    // ── Nombres e íconos de pasos ─────────────────────────────────────────────
+    string NombreEndpoint(int endpointID)
+        => _nombresEndpoint.TryGetValue(endpointID, out var n) && !string.IsNullOrEmpty(n)
+            ? n : $"#{endpointID}";
+
+    static string NombrePasoBonito(string nombre) => nombre switch
+    {
+        var n when n.StartsWith("TRANSFORM_") => "Transform",
+        "OUTBOUND_DISPATCH" => "Salida (dispatch)",
+        "SYNC_TENANTS"     => "Sincronización tenants",
+        "AUTH_REFRESH"     => "Refresco de tokens",
+        _ => nombre
+    };
+
+    static string NombrePasoCorto(string nombre) => nombre switch
+    {
+        var n when n.StartsWith("TRANSFORM_") => "Transform",
+        "OUTBOUND_DISPATCH" => "Salida",
+        "SYNC_TENANTS"     => "Tenants",
+        "AUTH_REFRESH"     => "Auth",
+        _ => nombre
+    };
+
+    static string IconoPaso(string nombre) => nombre switch
+    {
+        var n when n.StartsWith("TRANSFORM_") => "bi-arrow-left-right",
+        "OUTBOUND_DISPATCH" => "bi-box-arrow-up-right",
+        "SYNC_TENANTS"     => "bi-diagram-3",
+        "AUTH_REFRESH"     => "bi-arrow-repeat",
+        _ => "bi-gear"
+    };
+
+    // Detalle del paso con el endpoint destino resuelto por nombre:
+    // "EndpointID destino: 19" → "→ Salida_JSON".
+    string DetallePaso(LogStep s)
+    {
+        var d = s.ContextoPayload ?? "";
+        // El token interno rec=N (que acota el ledger por paso) no aporta al operador:
+        // se retira de la columna Detalle; ReconciliacionDePaso lee el ContextoPayload crudo.
+        d = Regex.Replace(d, @"rec=\d+\s*\|\s*", "");
+        var m = Regex.Match(d, @"EndpointID destino: (\d+)");
+        if (m.Success) d = d.Replace(m.Value, $"\u2192 {NombreEndpoint(int.Parse(m.Groups[1].Value))}");
+        return d;
+    }
+
+    // ── Badges y formatos ─────────────────────────────────────────────────────
+    static string SumOrDash(int v) => v > 0 ? v.ToString() : "—";
+
+    static string BadgeEstado(string e) => e switch
+    {
+        "COMPLETADO" => "bg-success", "CON_ERRORES" => "bg-warning text-dark",
+        "FALLIDO" => "bg-danger", "EN_PROCESO" => "bg-info text-dark",
+        "INTERRUMPIDO" => "bg-dark",
+        "OMITIDO" => "bg-secondary", _ => "bg-secondary"
+    };
+    static string BadgeStep(string e) => e switch
+    {
+        "EXITO" or "COMPLETADO" => "bg-success", "ERROR" => "bg-danger",
+        "CON_ERRORES" => "bg-warning text-dark",
+        "INICIADO" or "EN_PROCESO" => "bg-info text-dark",
+        "INTERRUMPIDO" => "bg-dark", _ => "bg-secondary"
+    };
+    static string BadgeNovedad(string t) => t switch
+    {
+        "NUEVO" => "bg-success", "MODIFICADO" => "bg-warning text-dark", _ => "bg-secondary"
+    };
+    static string BadgeEntrega(string e) => e switch
+    {
+        "ENVIADO" => "bg-success", "REINTENTO" => "bg-warning text-dark",
+        "BLOQUEADO" => "bg-dark",
+        "ERROR" => "bg-danger", "SIMULADO" => "bg-warning text-dark", _ => "bg-secondary"
+    };
+
+    // Etiqueta y badge del ledger por entidad. El codigo viene de ReconcileTransform:
+    // C1..C7 para las clases de la matriz y FILTRO para las descartadas por el paso.
+    static string BadgeRecon(string codigo) => codigo switch
+    {
+        "C1" => "bg-success",
+        "C6" => "bg-info text-dark",
+        "C3" => "bg-warning text-dark",
+        "C2" => "bg-light text-dark border",
+        "C4" => "bg-secondary",
+        "C5" or "C7" => "bg-danger",
+        "FILTRO" => "bg-secondary",
+        _ => "bg-secondary"
+    };
+    static string EtiquetaRecon(string codigo) => codigo switch
+    {
+        "C1" => "Alta",
+        "C6" => "Destino sin claves",
+        "C3" => "Modificación",
+        "C2" => "Sin cambio",
+        "C4" => "No tocar",
+        "C5" => "Cuarentena (clave nula)",
+        "C7" => "Cuarentena (ambiguo)",
+        "FILTRO" => "Descartado",
+        _ => codigo
+    };
+
+    static string FmtDuracion(int? ms)
+    {
+        if (ms is null or < 0) return "—";
+        if (ms < 1000) return $"{ms} ms";
+        var seg = ms.Value / 1000.0;
+        if (seg < 60) return $"{seg:0.0} s";
+        // Minutos y segundos truncados (igual criterio que la lista de Logs),
+        // para que cabecera, resumen y lista muestren la misma duración.
+        var total = (int)seg;
+        return $"{total / 60}m {total % 60}s";
+    }
+}

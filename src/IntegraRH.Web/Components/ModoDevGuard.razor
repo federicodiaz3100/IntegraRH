@@ -1,0 +1,14 @@
+@inject IntegraRH.Web.AppMode Mode
+@inject NavigationManager Nav
+
+@* Guardia de ruta: las páginas de configuración solo son accesibles en modo
+   Desarrollo. En modo Cliente redirige al Dashboard, incluso si el usuario
+   escribe la URL a mano (el ocultar el link del menú no alcanza como protección). *@
+
+@code {
+    protected override void OnInitialized()
+    {
+        if (Mode.EsCliente)
+            Nav.NavigateTo("/", forceLoad: false, replace: true);
+    }
+}

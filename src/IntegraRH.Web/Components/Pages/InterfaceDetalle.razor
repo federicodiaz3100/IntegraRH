@@ -1,0 +1,223 @@
+@page "/interfaces/{InterfaceId:int}"
+@using IntegraRH.Core.Interfaces
+@using IntegraRH.Core.Models
+@inject IRepository Repo
+
+<PageTitle>Interfaz @InterfaceId — IntegraRH</PageTitle>
+
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h1><i class="bi bi-layers me-2 text-primary"></i>@(_iface?.NombreInterface ?? $"Interfaz #{InterfaceId}")</h1>
+    <a href="/interfaces" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-left me-1"></i>Volver</a>
+</div>
+
+@if (_loading)
+{
+    <div class="d-flex align-items-center gap-2 text-muted">
+        <div class="spinner-border spinner-border-sm"></div><span>Cargando...</span>
+    </div>
+}
+else if (_iface is null)
+{
+    <div class="alert alert-danger border-0 shadow-sm">No se encontró la interfaz #@InterfaceId.</div>
+}
+else
+{
+    <!-- Configuración -->
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-header bg-white border-bottom"><h5 class="mb-0"><i class="bi bi-gear me-2"></i>Configuración</h5></div>
+        <div class="card-body">
+            <div class="row g-3 mb-3">
+                <div class="col-md-2"><small class="text-muted d-block">Estado</small>
+                    <span class="badge @(_iface.EsActivo ? "bg-success" : "bg-secondary")">@(_iface.EsActivo ? "Activa" : "Inactiva")</span>
+                    @if (_iface.EstaEnEjecucion)
+                    {
+                        <span class="badge bg-info text-dark mt-1" title="Lease vence @_iface.LeaseHasta.LocalFmt("HH:mm:ss")"><i class="bi bi-play-fill me-1"></i>En ejecución</span>
+                        <div class="small text-muted mt-1">Reservada por <code>@_iface.EjecutandoPor</code></div>
+                    }
+                </div>
+                <div class="col-md-2"><small class="text-muted d-block">Intervalo</small>
+                    <span class="badge bg-secondary">@_iface.IntervaloTiempo @_iface.TipoUnidadTiempo.ToLower()</span>
+                </div>
+                <div class="col-md-8"><small class="text-muted d-block">Descripción</small>@(_iface.Descripcion ?? "—")</div>
+            </div>
+            <div class="row g-3">
+                <div class="col-md-4"><small class="text-muted d-block">Última ejecución</small>@(_iface.UltimaEjecucion.LocalFmt("dd/MM/yyyy HH:mm", "Nunca"))</div>
+                <div class="col-md-4"><small class="text-muted d-block">Próxima ejecución</small>@(_iface.ProximaEjecucion.LocalFmt("dd/MM/yyyy HH:mm"))</div>
+                <div class="col-md-4"><small class="text-muted d-block">Ventana horaria</small>
+                    @(_iface.HoraInicioPermitida?.ToString() ?? "00:00") – @(_iface.HoraFinPermitida?.ToString() ?? "23:59")
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Pasos del pipeline -->
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-header bg-white border-bottom"><h5 class="mb-0"><i class="bi bi-list-ol me-2"></i>Pasos del pipeline</h5></div>
+        <div class="card-body p-0">
+            @if (_iface.Steps.Any())
+            {
+                <table class="table table-sm mb-0 align-middle">
+                    <thead class="table-light">
+                        <tr><th>Orden</th><th>Tipo</th><th>Endpoint in</th><th>Endpoint out</th><th>Transform</th><th>Tenant</th><th>Incremental</th><th>Body override</th><th>Activo</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var s in _iface.Steps.OrderBy(s => s.OrdenPaso))
+                        {
+                            <tr class="@(s.EsActivo ? "" : "table-secondary text-muted")">
+                                <td>@s.OrdenPaso</td>
+                                <td><span class="badge bg-info text-dark">@s.TipoPasoRaw</span></td>
+                                <td class="small">@NombreEndpoint(s.EndpointID_Inbound)</td>
+                                <td class="small">@NombreEndpoint(s.EndpointID_Outbound)</td>
+                                <td class="small">@(s.TransformHandler ?? "—")
+                                                                    @if (s.RequiereReconciliacionID is int requerida)
+                                                                    { <div class="text-muted">Requiere reconciliación @requerida</div> }
+                                                                </td>
+                                <td class="small">@(string.IsNullOrEmpty(s.TenantId) ? "—" : s.TenantId)</td>
+                                <td>@(s.ModoIncremental ? "Sí" : "No")</td>
+                                <td class="small">
+                                    @if (string.IsNullOrEmpty(s.BodyTemplate))
+                                    {
+                                        <span class="text-muted">—</span>
+                                    }
+                                    else
+                                    {
+                                        <code title="@s.BodyTemplate">@(s.BodyTemplate.Length > 40 ? s.BodyTemplate[..40] + "…" : s.BodyTemplate)</code>
+                                    }
+                                </td>
+                                <td>
+                                    <div class="form-check form-switch mb-0">
+                                        <input class="form-check-input" type="checkbox" role="switch"
+                                               id="step-activo-@s.OrdenPaso"
+                                               checked="@s.EsActivo"
+                                               disabled="@_guardandoPasos"
+                                               @onchange="e => TogglePasoAsync(s, (bool)e.Value!)" />
+                                        <label class="form-check-label small" for="step-activo-@s.OrdenPaso">
+                                            @(s.EsActivo ? "Activo" : "Inactivo")
+                                        </label>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            else { <p class="text-muted p-3 mb-0">Sin pasos configurados.</p> }
+        </div>
+    </div>
+
+    <!-- Últimas ejecuciones de esta interfaz -->
+    <div class="card border-0 shadow-sm">
+        <div class="card-header bg-white border-bottom"><h5 class="mb-0"><i class="bi bi-clock-history me-2"></i>Últimas ejecuciones</h5></div>
+        <div class="card-body p-0">
+            @if (_lotes.Any())
+            {
+                <table class="table table-hover table-sm mb-0 align-middle">
+                    <thead class="table-light"><tr><th>#Lote</th><th>Estado técnico</th><th>Modo</th><th>Resultado en destino</th><th>Inicio</th><th>Duración</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var b in _lotes)
+                        {
+                            <tr>
+                                <td>@b.LoteID</td>
+                                <td><span class="badge @BadgeEstado(b.Estado)">@b.Estado</span></td>
+                                <td>
+                                    @if (b.ModoEjecucion == "SIMULACIÓN")
+                                    {
+                                        <span class="badge bg-secondary-subtle text-secondary-emphasis" title="Modo simulación: los payloads no se envían al destino"><i class="bi bi-eye me-1"></i>SIMULACIÓN</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="badge bg-primary-subtle text-primary-emphasis" title="Modo real: envíos al destino habilitados; no implica que se hayan enviado payloads"><i class="bi bi-send me-1"></i>REAL</span>
+                                    }
+                                </td>
+                                <td class="small">
+                                    <div class="fw-semibold @(b.TieneIncidenciasResultado ? "text-danger" : b.EntregaCompleta ? "text-success" : "text-body")">@b.ResumenResultado</div>
+                                    @if (!string.IsNullOrEmpty(b.DetalleResultado))
+                                    { <div>@b.DetalleResultado</div> }
+                                    @if (b.Resultado.ErroresHeredados > 0)
+                                    { <div class="text-warning-emphasis">Heredados: @b.Resultado.DetalleHeredados</div> }
+                                    <div class="text-muted">Staging (técnico): @b.TotalRegistrosProcesados filas</div>
+                                </td>
+                                <td class="text-muted small">@b.FechaInicio.LocalFmt("dd/MM HH:mm:ss")</td>
+                                <td class="text-muted small">@FmtDuracion(b.TiempoTotal_Ms)</td>
+                                <td class="text-end"><a href="/logs/@b.LoteID" class="btn btn-sm btn-outline-primary"><i class="bi bi-eye"></i></a></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            else { <p class="text-muted p-3 mb-0">Esta interfaz todavía no tiene ejecuciones registradas.</p> }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public int InterfaceId { get; set; }
+
+    bool _loading = true;
+    bool _guardandoPasos;
+    ConfigInterface? _iface;
+    List<LogBatch> _lotes = new();
+    // Catálogo de endpoints (id -> endpoint) para mostrar el nombre en vez del número en los pasos.
+    Dictionary<int, ConfigEndpoint> _endpoints = new();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _loading = true;
+        await CargarAsync();
+        _loading = false;
+    }
+
+    async Task CargarAsync()
+    {
+        var todas = await Repo.GetAllInterfacesAsync();
+        _iface = todas.FirstOrDefault(i => i.InterfaceID == InterfaceId);
+        _endpoints = (await Repo.GetAllEndpointsAsync()).ToDictionary(e => e.EndpointID);
+        if (_iface is not null)
+            _lotes = await Repo.GetBatchesAsync(interfaceID: InterfaceId, limit: 10);
+    }
+
+    // Resuelve un EndpointID a "Nombre (#id)"; "—" si no viene o no existe en el catálogo.
+    string NombreEndpoint(int? endpointId)
+    {
+        if (endpointId is null) return "—";
+        return _endpoints.TryGetValue(endpointId.Value, out var e)
+            ? $"{e.NombreEndpoint} (#{e.EndpointID})"
+            : $"#{endpointId.Value}";
+    }
+
+    async Task TogglePasoAsync(ConfigInterfaceStep step, bool activo)
+    {
+        if (_iface is null || _guardandoPasos) return;
+        _guardandoPasos = true;
+        try
+        {
+            step.EsActivo = activo;
+            // SaveInterfaceStepsAsync hace DELETE + reinsert de TODOS los pasos,
+            // así que se pasa la lista completa para no perder ninguno.
+            await Repo.SaveInterfaceStepsAsync(_iface.InterfaceID, _iface.Steps);
+            await CargarAsync();
+        }
+        finally
+        {
+            _guardandoPasos = false;
+            StateHasChanged();
+        }
+    }
+
+    static string BadgeEstado(string e) => e switch
+    {
+        "COMPLETADO" => "bg-success", "CON_ERRORES" => "bg-warning text-dark",
+        "FALLIDO" => "bg-danger", "EN_PROCESO" => "bg-info text-dark", "INTERRUMPIDO" => "bg-dark", _ => "bg-secondary"
+    };
+
+    // Formatea milisegundos como ms / s / m s según magnitud (mismo criterio que Logs/LogDetalle).
+    static string FmtDuracion(int? ms)
+    {
+        if (ms is null or < 0) return "—";
+        if (ms < 1000) return $"{ms} ms";
+        var seg = ms.Value / 1000.0;
+        if (seg < 60) return $"{seg:0.0} s";
+        var total = (int)seg;
+        return $"{total / 60}m {total % 60}s";
+    }
+}

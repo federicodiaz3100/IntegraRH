@@ -1,0 +1,260 @@
+@page "/authentication"
+@using IntegraRH.Core.Interfaces
+@using IntegraRH.Core.Models
+@inject IRepository Repo
+
+<PageTitle>Autenticación — IntegraRH</PageTitle>
+<ModoDevGuard />
+
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h1><i class="bi bi-shield-lock me-2 text-info"></i>Autenticación</h1>
+    <button class="btn btn-primary" @onclick="() => Abrir(null)">
+        <i class="bi bi-plus-lg me-1"></i>Nueva configuración
+    </button>
+</div>
+
+@if (_loading)
+{
+    <div class="d-flex align-items-center gap-2 text-muted"><div class="spinner-border spinner-border-sm"></div><span>Cargando...</span></div>
+}
+else
+{
+    <div class="card border-0 shadow-sm">
+        <div class="card-body p-0">
+            <table class="table table-hover mb-0 align-middle">
+                <thead class="table-light">
+                    <tr><th>ID</th><th>Sistema</th><th>Tipo</th><th>URL Auth</th><th>Estado</th><th class="text-end">Acciones</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var a in _auths)
+                    {
+                        <tr class="@(a.EsActivo ? "" : "opacity-50")">
+                            <td class="text-muted small">@a.AuthID</td>
+                            <td class="fw-semibold">@a.SistemaOrigen</td>
+                            <td><span class="badge bg-secondary">@a.TipoAuthRaw</span></td>
+                            <td class="small text-muted">@(a.AuthURL ?? "—")</td>
+                            <td>@(a.EsActivo ? (MarkupString)"<span class='badge bg-success'>Activa</span>" : (MarkupString)"<span class='badge bg-secondary'>Inactiva</span>")</td>
+                            <td class="text-end">
+                                <button class="btn btn-sm btn-outline-secondary me-1" @onclick="() => Abrir(a.AuthID)"><i class="bi bi-pencil"></i></button>
+                                <button class="btn btn-sm btn-outline-primary me-1" title="Clonar" @onclick="() => Clonar(a.AuthID)"><i class="bi bi-files"></i></button>
+                                @if (a.EsActivo)
+                                {
+                                    <button class="btn btn-sm btn-outline-danger" @onclick="() => Borrar(a.AuthID)"><i class="bi bi-trash"></i></button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+@if (_editando is not null)
+{
+    <div class="modal fade show d-block" style="background: rgba(0,0,0,.5);" tabindex="-1">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">@(_editando.AuthID == 0 ? (_clonando ? "Clonar autenticación (nueva)" : "Nueva autenticación") : $"Editar auth #{_editando.AuthID}")</h5>
+                    <button type="button" class="btn-close" @onclick="Cancelar"></button>
+                </div>
+                <div class="modal-body">
+                    @if (!string.IsNullOrEmpty(_error))
+                    {
+                        <div class="alert alert-danger py-2 small">@_error</div>
+                    }
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label small">Sistema origen *</label>
+                            <input class="form-control form-control-sm" @bind="_editando.SistemaOrigen" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small">Tipo de auth *</label>
+                            <select class="form-select form-select-sm" @bind="_editando.TipoAuthRaw">
+                                <option value="BASIC">BASIC</option>
+                                <option value="API_KEY">API_KEY</option>
+                                <option value="OAUTH_CLIENT_CRED">OAUTH_CLIENT_CRED</option>
+                                <option value="OAUTH_SAML_BEARER">OAUTH_SAML_BEARER</option>
+                            </select>
+                        </div>
+                        <div class="col-md-8">
+                            <label class="form-label small">AuthURL (login OAuth)</label>
+                            <input class="form-control form-control-sm" @bind="_editando.AuthURL" />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small">Método HTTP</label>
+                            <input class="form-control form-control-sm" @bind="_editando.MetodoHTTP" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small">Username / ClientId</label>
+                            <input class="form-control form-control-sm" @bind="_editando.Username" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small">OAuthGrantType</label>
+                            <input class="form-control form-control-sm" @bind="_editando.OAuthGrantType" placeholder="password / client_credentials / saml2_bearer" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small">CompanyId</label>
+                            <input class="form-control form-control-sm" @bind="_editando.CompanyId" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small">ClientId (SF)</label>
+                            <input class="form-control form-control-sm" @bind="_editando.ClientId" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small">JSON path del token</label>
+                            <input class="form-control form-control-sm" @bind="_editando.JSON_Path_Token" placeholder="$.access_token" />
+                        </div>
+                        <div class="col-md-6 d-flex align-items-end">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" @bind="_editando.EsActivo" id="chkActivo" />
+                                <label class="form-check-label small" for="chkActivo">Activa</label>
+                            </div>
+                        </div>
+
+                        <!-- Sensibles -->
+                        <div class="col-12"><hr class="my-1" /><small class="text-muted">Credenciales sensibles @(_esEdicion ? "(dejar vacío = conservar actual)" : "")</small></div>
+                        <div class="col-md-4">
+                            <label class="form-label small">Password</label>
+                            <input type="password" class="form-control form-control-sm" @bind="_password" autocomplete="new-password" />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small">ApiKey</label>
+                            <input type="password" class="form-control form-control-sm" @bind="_apiKey" autocomplete="new-password" />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small">ApiSecret</label>
+                            <input type="password" class="form-control form-control-sm" @bind="_apiSecret" autocomplete="new-password" />
+                        </div>
+
+                        <!-- AuthParams -->
+                        <div class="col-12">
+                            <hr class="my-1" />
+                            <div class="d-flex justify-content-between align-items-center">
+                                <small class="text-muted">Parámetros extendidos (SubscriptionKey, TenantHeader, CertificadoPath, etc.)</small>
+                                <button class="btn btn-sm btn-outline-secondary" @onclick="AgregarParam"><i class="bi bi-plus"></i> Param</button>
+                            </div>
+                            @foreach (var p in _params)
+                            {
+                                <div class="d-flex gap-2 mt-2">
+                                    <input class="form-control form-control-sm" placeholder="Nombre" @bind="p.Nombre" style="max-width:220px;" />
+                                    <input class="form-control form-control-sm" placeholder="Valor" @bind="p.Valor" />
+                                    <button class="btn btn-sm btn-outline-danger" @onclick="() => _params.Remove(p)"><i class="bi bi-x"></i></button>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button class="btn btn-secondary btn-sm" @onclick="Cancelar">Cancelar</button>
+                    <button class="btn btn-primary btn-sm" @onclick="Guardar">Guardar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    bool _loading = true;
+    bool _esEdicion = false;
+    bool _clonando = false;
+    string? _error;
+    List<ConfigAuthentication> _auths = new();
+    ConfigAuthentication? _editando;
+    string? _password, _apiKey, _apiSecret;
+    List<ParamEdit> _params = new();
+
+    class ParamEdit { public string Nombre { get; set; } = ""; public string Valor { get; set; } = ""; }
+
+    protected override async Task OnInitializedAsync() => await Cargar();
+
+    async Task Cargar()
+    {
+        _loading = true;
+        _auths = await Repo.GetAllAuthsAsync();
+        _loading = false;
+    }
+
+    async Task Abrir(int? authId)
+    {
+        _error = null; _clonando = false; _password = _apiKey = _apiSecret = null; _params = new();
+        if (authId is null)
+        {
+            _esEdicion = false;
+            _editando = new ConfigAuthentication { TipoAuthRaw = "BASIC", MetodoHTTP = "POST", EsActivo = true };
+        }
+        else
+        {
+            _esEdicion = true;
+            _editando = await Repo.GetAuthByIdAnyAsync(authId.Value);
+            if (_editando is not null)
+                foreach (var kv in _editando.Params)
+                    _params.Add(new ParamEdit { Nombre = kv.Key, Valor = kv.Value });
+        }
+    }
+
+    // Clona una auth: carga el original COMPLETO (incl. credenciales y Params), resetea el
+    // AuthID a 0 para que al guardar se cree una NUEVA (INSERT), renombra SistemaOrigen con el
+    // sufijo "-copia" (es UNIQUE en la base) y la deja inactiva (fuera del TokenRefreshService).
+    // Se copian todos los datos verbatim; los campos sensibles se cargan en los backing fields
+    // del form (_password/_apiKey/_apiSecret) para que Guardar no los deje en null al grabar.
+    async Task Clonar(int id)
+    {
+        _error = null;
+        _password = _apiKey = _apiSecret = null; _params = new();
+
+        var original = await Repo.GetAuthByIdAnyAsync(id);
+        if (original is null) { _error = "No se encontró la autenticación a clonar."; return; }
+
+        original.AuthID = 0;                                       // 0 => INSERT (nueva auth)
+        original.SistemaOrigen = $"{original.SistemaOrigen}-copia"; // SistemaOrigen es UNIQUE
+        original.EsActivo = false;                                 // el clon queda inactivo
+        original.Params = new Dictionary<string, string>(original.Params); // nuevo diccionario, mismas entradas
+
+        // Precargar los campos del form para preservar la copia verbatim al guardar.
+        _password = original.Password;
+        _apiKey   = original.ApiKey;
+        _apiSecret = original.ApiSecret;
+        foreach (var kv in original.Params)
+            _params.Add(new ParamEdit { Nombre = kv.Key, Valor = kv.Value });
+
+        _esEdicion = false;
+        _clonando = true;
+        _editando = original;
+    }
+
+    void AgregarParam() => _params.Add(new ParamEdit());
+    void Cancelar() { _editando = null; _error = null; _clonando = false; }
+
+    async Task Guardar()
+    {
+        if (_editando is null) return;
+        if (string.IsNullOrWhiteSpace(_editando.SistemaOrigen)) { _error = "El sistema origen es obligatorio."; return; }
+
+        // Sensibles: vacío = null (conservar en edición); con valor = actualizar
+        _editando.Password  = string.IsNullOrEmpty(_password)  ? null : _password;
+        _editando.ApiKey    = string.IsNullOrEmpty(_apiKey)    ? null : _apiKey;
+        _editando.ApiSecret = string.IsNullOrEmpty(_apiSecret) ? null : _apiSecret;
+        // En alta, null significa "no setear"; está bien (quedan NULL en la base)
+
+        _editando.Params = _params
+            .Where(p => !string.IsNullOrWhiteSpace(p.Nombre))
+            .ToDictionary(p => p.Nombre.Trim(), p => p.Valor ?? string.Empty);
+
+        try
+        {
+            await Repo.SaveAuthAsync(_editando);
+            _editando = null;
+            _clonando = false;
+            await Cargar();
+        }
+        catch (Exception ex) { _error = ex.Message; }
+    }
+
+    async Task Borrar(int authId)
+    {
+        await Repo.DeleteAuthAsync(authId);
+        await Cargar();
+    }
+}

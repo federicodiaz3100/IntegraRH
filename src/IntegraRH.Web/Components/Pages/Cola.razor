@@ -1,0 +1,214 @@
+@page "/cola"
+@using IntegraRH.Core.Interfaces
+@inject IRepository Repo
+
+<PageTitle>Cola de salida — IntegraRH</PageTitle>
+
+@* Patrón elástico (ver css/app.css), igual que /logs: la grilla ocupa el resto de la
+   ventana con scroll propio y thead fijo. --nf-chrome = título + chips + filtros. *@
+<div class="nf-page" style="--nf-chrome: 300px;">
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="mb-0"><i class="bi bi-inbox me-2 text-dark"></i>Cola de salida</h1>
+    <button class="btn btn-sm btn-outline-secondary" @onclick="Cargar">
+        <i class="bi bi-arrow-clockwise me-1"></i>Refrescar
+    </button>
+</div>
+
+<p class="text-muted small mb-3">
+    Estado de entrega de cada payload producido por los transforms. Un payload en
+    <span class="fw-semibold">ERROR</span> es una carta muerta: el dispatcher deja de reclamarlo
+    tras agotar los intentos y no se reenvía solo. El <span class="fw-semibold">REINTENTO</span>
+    espera la próxima corrida hacia ese mismo destino. <strong>BLOQUEADO</strong> es un bloqueo local sin reintentos; conserva el último HTTP y su historial. El JSON del payload se ve en el detalle del lote.
+</p>
+
+@* Cartas muertas: alerta al estilo de "Tenants inaccesibles" del Dashboard, para que no
+   haga falta recorrer lotes uno por uno para enterarse de un envío perdido. *@
+@if (_estados.TryGetValue("ERROR", out var enError) && enError > 0)
+{
+    <div class="alert alert-danger border-0 shadow-sm py-2 d-flex align-items-center gap-2 mb-3">
+        <i class="bi bi-exclamation-triangle-fill"></i>
+        <span class="me-2">
+            <strong>@enError payload(s)</strong> quedaron en ERROR y no se van a reintentar.
+        </span>
+        <button class="btn btn-sm btn-outline-danger"
+                @onclick='() => FiltrarEstado("ERROR")'>Verlos</button>
+    </div>
+}
+
+<!-- Filtros: chips por estado (los estados salen de los datos, no del enum) -->
+<div class="card border-0 shadow-sm mb-3">
+    <div class="card-body d-flex flex-wrap gap-2 align-items-center">
+        <button class="btn btn-sm @ChipCls(SinFiltro)"
+                @onclick='() => FiltrarEstado(SinFiltro)'>
+            Todos @TotalCola
+        </button>
+        @foreach (var e in OrdenEstados)
+        {
+            <button class="btn btn-sm @ChipCls(e.Key)"
+                    @onclick="() => FiltrarEstado(e.Key)">
+                @e.Key @_estados[e.Key]
+            </button>
+        }
+
+        @if (_filtroDestino is not null)
+        {
+            <span class="badge bg-primary align-self-center">
+                Destino: @NombreDestino(_filtroDestino.Value)
+                <button class="btn-close btn-close-white ms-2" style="font-size:.6em;"
+                        aria-label="Quitar filtro de destino" @onclick="() => FiltrarDestino(null)"></button>
+            </span>
+        }
+
+        <div class="ms-auto d-flex align-items-center gap-2">
+            <label class="form-label small text-muted mb-0">Mostrar</label>
+            <select class="form-select form-select-sm" @bind="_limite" @bind:after="Cargar" style="width: 110px;">
+                <option value="100">100</option>
+                <option value="200">200</option>
+                <option value="500">500</option>
+                <option value="1000">1000</option>
+            </select>
+        </div>
+    </div>
+</div>
+
+@if (_loading)
+{
+    <div class="d-flex align-items-center gap-2 text-muted">
+        <div class="spinner-border spinner-border-sm"></div><span>Cargando...</span>
+    </div>
+}
+else if (!_filas.Any())
+{
+    <div class="alert alert-secondary border-0 shadow-sm">Sin payloads para el filtro seleccionado.</div>
+}
+else
+{
+    <div class="card border-0 shadow-sm nf-fill">
+        <div class="card-body p-0 nf-grid">
+            <table class="table table-hover mb-0 align-middle">
+                <thead class="table-light">
+                    <tr>
+                        <th>#</th><th>Lote</th><th>Interfaz</th><th>Destino</th><th>Estado</th>
+                        <th class="text-center">Intentos</th><th class="text-center">HTTP</th>
+                        <th>Creado</th><th>Entregado</th><th>Respuesta / error del destino</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var p in _filas)
+                    {
+                        <tr>
+                            <td class="fw-semibold">@p.OutboundID</td>
+                            <td>
+                                <a href="/logs/@p.LoteID" class="text-decoration-none">@p.LoteID</a>
+                            </td>
+                            <td class="small">@EtiquetaInterfaz(p)</td>
+                            <td class="small">
+                                @* Clic para filtrar por destino: evita una lista desplegable con
+                                   todos los endpoints, muchos de los cuales nunca tuvieron cola. *@
+                                <button class="btn btn-link btn-sm p-0 text-decoration-none"
+                                        title="Filtrar por este destino"
+                                        @onclick="() => FiltrarDestino(p.EndpointID_Destino)">
+                                    @EtiquetaDestino(p.EndpointID_Destino, p.NombreDestino)
+                                </button>
+                                <span class="text-muted d-block" style="font-size:.75rem;">@p.SistemaOrigen</span>
+                            </td>
+                            <td><span class="badge @BadgeEntrega(p.Estado)">@p.Estado</span>
+                            @if (p.Estado == "BLOQUEADO")
+                            { <div class="small text-danger">@p.MotivoBloqueo</div><small>@p.FechaBloqueo.LocalFmt("dd/MM/yy HH:mm:ss")</small> }
+                            </td>
+                            <td class="text-center @IntentosCls(p)">@p.Intentos</td>
+                            <td class="text-center">@(p.HTTP_StatusCode?.ToString() ?? "—")</td>
+                            <td class="text-muted small">@p.FechaCreacion.LocalFmt("dd/MM/yy HH:mm:ss")</td>
+                            <td class="text-muted small">@p.FechaEnvio.LocalFmt("dd/MM/yy HH:mm:ss")</td>
+                            <td class="nf-cell-trunc small" title="@Texto(p)">
+                                <span class="d-block">@Texto(p)</span>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+</div>
+
+@code {
+    // Centinela del filtro de estado "sin filtro". Se pasa como constante y no como literal ""
+    // en las expresiones Razor: un literal de cadena vacío dentro de un atributo rompe el
+    // parseador (CS0841/CS0103 en cascada sobre los campos del bloque @code).
+    const string SinFiltro = "";
+
+    bool _loading = true;
+    string _filtroEstado = SinFiltro;
+    int?  _filtroDestino = null;
+    int   _limite        = 200;
+    List<ColaPayload> _filas  = new();
+    Dictionary<string, int> _estados = new();
+
+    protected override async Task OnInitializedAsync() => await Cargar();
+
+    async Task Cargar()
+    {
+        _loading = true;
+        // Los conteos vienen de TODA la cola (sin filtro de estado), para que los chips muestren
+        // el tamaño real de cada problema aunque la tabla esté filtrada por destino.
+        _estados = await Repo.GetColaOutboundEstadosAsync();
+        _filas   = await Repo.GetColaOutboundAsync(
+            estado:     string.IsNullOrEmpty(_filtroEstado) ? null : _filtroEstado,
+            endpointID: _filtroDestino,
+            limit:      _limite);
+        _loading = false;
+    }
+
+    async Task FiltrarEstado(string estado) { _filtroEstado = estado; await Cargar(); }
+    async Task FiltrarDestino(int? destino) { _filtroDestino = destino; await Cargar(); }
+
+    int TotalCola => _estados.Values.Sum();
+
+    // Apariencia de los chips de estado y etiquetas de columnas: fuera del marcado, que Razor
+    // no tolera bien los ternarios con literales de cadena dentro de un atributo.
+    string ChipCls(string estado) => _filtroEstado == estado ? "btn-dark" : "btn-outline-secondary";
+
+    static string EtiquetaInterfaz(ColaPayload p) =>
+        string.IsNullOrEmpty(p.NombreInterface) ? $"(interfaz {p.InterfaceID} borrada)" : p.NombreInterface;
+
+    static string EtiquetaDestino(int endpointID, string nombre) =>
+        string.IsNullOrEmpty(nombre) ? $"(destino {endpointID} borrado)" : nombre;
+
+    // MaxIntentos del dispatcher es 3: un payload que ya llegó a 3 está a punto de morir
+    // (o muerto) en la cola, así que el conteo se marca para que salte a la vista.
+    static string IntentosCls(ColaPayload p) => p.Intentos >= 3 ? "fw-bold text-danger" : "";
+
+    // Orden estable: los estados que el sistema escribe primero (los demás, alfabético),
+    // para que los chips no salten de lugar entre refrescos.
+    static readonly string[] _ordenCanonico = { "PENDIENTE", "REINTENTO", "BLOQUEADO", "ERROR", "ENVIADO", "SIMULADO", "CANCELADO" };
+    IEnumerable<KeyValuePair<string, int>> OrdenEstados =>
+        _estados.OrderBy(kv =>
+        {
+            var i = Array.IndexOf(_ordenCanonico, kv.Key);
+            return i < 0 ? _ordenCanonico.Length : i;
+        }).ThenBy(kv => kv.Key, StringComparer.Ordinal);
+
+    string NombreDestino(int endpointID) =>
+        _filas.FirstOrDefault(f => f.EndpointID_Destino == endpointID)?.NombreDestino
+        ?? $"destino {endpointID}";
+
+    // Lo que dijo el destino: RespuestaDestino trae el cuerpo de un 2xx; DetalleError el de un
+    // no-2xx. Se muestra primero el error porque es el caso que hay que leer.
+    static string Texto(ColaPayload p) =>
+        !string.IsNullOrWhiteSpace(p.DetalleError)   ? p.DetalleError
+      : !string.IsNullOrWhiteSpace(p.RespuestaDestino) ? p.RespuestaDestino
+      : "—";
+
+    static string BadgeEntrega(string e) => e switch
+    {
+        "ENVIADO"   => "bg-success",
+        "REINTENTO" => "bg-warning text-dark",
+        "ERROR"     => "bg-danger",
+        "BLOQUEADO" => "bg-dark",
+        "PENDIENTE" => "bg-info text-dark",
+        "SIMULADO"  => "bg-warning text-dark",
+        _           => "bg-secondary"
+    };
+}

@@ -1,0 +1,154 @@
+@inherits LayoutComponentBase
+@inject IntegraRH.Web.AppMode Mode
+
+<div class="d-flex" style="height: 100vh; overflow: hidden;">
+
+    <!-- Sidebar de navegación -->
+    <nav class="d-flex flex-column flex-shrink-0 p-3 bg-dark text-white"
+         style="width: 240px; height: 100vh; overflow-y: auto;">
+
+        <!-- Logo / título -->
+        <a href="/" class="nf-brand" aria-label="Integra·RH — Inicio">
+            <i class="bi bi-diagram-3-fill nf-brand-icon" aria-hidden="true"></i>
+            <span class="nf-brand-wordmark"><span class="nf-brand-name">Integra</span><span class="nf-brand-dot">·</span><span class="nf-brand-rh">RH</span></span>
+        </a>
+        <span class="text-secondary fw-bold text-center d-block">Integration Manager</span>
+        @if (Mode.EsCliente)
+        {
+            <span class="badge bg-info bg-opacity-25 text-info border border-info border-opacity-25 fw-normal mt-4 align-self-start"
+                  style="font-size: .65rem;" title="Modo solo lectura (cliente)">
+                <i class="bi bi-eye me-1"></i>Modo Cliente
+            </span>
+        }
+        else
+        {
+            <span class="badge bg-warning bg-opacity-25 text-warning border border-warning border-opacity-25 fw-normal mt-4 align-self-start"
+                  style="font-size: .65rem;" title="Acceso completo (desarrollo)">
+                <i class="bi bi-tools me-1"></i>Modo Desarrollo
+            </span>
+        }
+        <hr class="border-secondary mt-3" />
+
+        <ul class="nav nav-pills flex-column mb-auto">
+            <li class="nav-item mb-1">
+                <NavLink href="/" Match="NavLinkMatch.All"
+                         class="nav-link text-white"
+                         ActiveClass="active bg-primary">
+                    <i class="bi bi-speedometer2 me-2"></i>Dashboard
+                </NavLink>
+            </li>
+            @if (Mode.EsDesarrollo)
+            {
+                <li class="nav-item mt-3 mb-1">
+                    <span class="text-secondary text-uppercase fw-semibold px-3" style="font-size: .7rem; letter-spacing: .05em;">Configuración</span>
+                </li>
+                <li class="nav-item mb-1">
+                    <NavLink href="/authentication"
+                             class="nav-link text-white ms-3"
+                             ActiveClass="active bg-primary">
+                        <i class="bi bi-shield-lock me-2"></i>Autenticación
+                    </NavLink>
+                </li>
+                <li class="nav-item mb-1">
+                    <NavLink href="/endpoints"
+                             class="nav-link text-white ms-3"
+                             ActiveClass="active bg-primary">
+                        <i class="bi bi-plug me-2"></i>Endpoints
+                    </NavLink>
+                </li>
+                <li class="nav-item mb-1">
+                    <NavLink href="/mappings"
+                             class="nav-link text-white ms-3"
+                             ActiveClass="active bg-primary">
+                        <i class="bi bi-arrow-left-right me-2"></i>Mappings
+                    </NavLink>
+                </li>
+                <li class="nav-item mb-1">
+                    <NavLink href="/transforms"
+                             class="nav-link text-white ms-3"
+                             ActiveClass="active bg-primary">
+                        <i class="bi bi-diagram-2 me-2"></i>Transforms
+                    </NavLink>
+                </li>
+                <li class="nav-item mb-1">
+                    <NavLink href="/catalogos"
+                             class="nav-link text-white ms-3"
+                             ActiveClass="active bg-primary">
+                        <i class="bi bi-tags me-2"></i>Catálogos
+                    </NavLink>
+                </li>
+                <li class="nav-item mb-1">
+                    <NavLink href="/interfaces"
+                             class="nav-link text-white ms-3"
+                             ActiveClass="active bg-primary">
+                        <i class="bi bi-layers me-2"></i>Interfaces
+                    </NavLink>
+                </li>
+            }
+        </ul>
+
+        <hr class="border-secondary" />
+
+        <ul class="nav nav-pills flex-column">
+            <li class="nav-item mb-1">
+                <span class="text-secondary text-uppercase fw-semibold px-3" style="font-size: .7rem; letter-spacing: .05em;">Operación</span>
+            </li>
+            <li class="nav-item mb-1">
+                <NavLink href="/tenants"
+                         class="nav-link text-white ms-3"
+                         ActiveClass="active bg-primary">
+                    <i class="bi bi-building me-2"></i>Tenants
+                </NavLink>
+            </li>
+            <li class="nav-item mb-1">
+                <NavLink href="/monitor"
+                         class="nav-link text-white ms-3"
+                         ActiveClass="active bg-primary">
+                    <i class="bi bi-activity me-2"></i>Monitor
+                </NavLink>
+            </li>
+            <li class="nav-item mb-1">
+                <NavLink href="/cola"
+                         class="nav-link text-white ms-3"
+                         ActiveClass="active bg-primary">
+                    <i class="bi bi-inbox me-2"></i>Cola de salida
+                </NavLink>
+            </li>
+            <li class="nav-item mb-1">
+                <NavLink href="/logs"
+                         class="nav-link text-white ms-3"
+                         ActiveClass="active bg-primary">
+                    <i class="bi bi-journal-text me-2"></i>Logs
+                </NavLink>
+            </li>
+            <li class="nav-item mb-1">
+                <NavLink href="/estadisticas"
+                         class="nav-link text-white ms-3"
+                         ActiveClass="active bg-primary">
+                    <i class="bi bi-bar-chart-line me-2"></i>Estadísticas
+                </NavLink>
+            </li>
+            @if (Mode.EsDesarrollo)
+            {
+                <li class="nav-item mb-1">
+                    <NavLink href="/mantenimiento"
+                             class="nav-link text-white ms-3"
+                             ActiveClass="active bg-primary">
+                        <i class="bi bi-hdd-stack me-2"></i>Mantenimiento
+                    </NavLink>
+                </li>
+            }
+        </ul>
+
+        <div class="nf-company-brand">
+            <span class="nf-company-caption">Un producto</span>
+            <img src="images/blatorh-logo.png" alt="BlatoRH Business Consulting"
+                 class="nf-company-logo" width="480" height="162" />
+        </div>
+    </nav>
+
+    <!-- Contenido principal: único scroll de página (el body nunca scrollea) -->
+    <main class="flex-grow-1 p-4 bg-light" style="height: 100vh; overflow-y: auto;">
+        @Body
+    </main>
+</div>

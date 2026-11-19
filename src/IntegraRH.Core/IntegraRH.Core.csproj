@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>IntegraRH.Core</RootNamespace>
+    <AssemblyName>IntegraRH.Core</AssemblyName>
+    <Version>1.0.0</Version>
+    <Description>IntegraRH Core - Modelos, interfaces y contratos del framework de integración</Description>
+  </PropertyGroup>
+
+  <!-- Sin dependencias externas: Core es puro C#, sin referencias a DB ni HTTP -->
+
+</Project>

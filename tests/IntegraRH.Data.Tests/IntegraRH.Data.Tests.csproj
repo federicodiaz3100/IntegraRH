@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+    <!-- El bundle SQLCipher + core anclado deben estar referenciados por el proyecto de
+         test para que Batteries_V2.Init() cargue e_sqlcipher también bajo dotnet test -->
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlcipher" Version="2.1.11" />
+    <PackageReference Include="SQLitePCLRaw.core" Version="2.1.11" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\database\migrate_maestros_demanda.sql" Link="migrate_maestros_demanda.sql" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="..\..\src\IntegraRH.Data\IntegraRH.Data.csproj" />
+    <!-- Tests del dispatcher outbound "archivo" y del worker de retención viven en Engine -->
+    <ProjectReference Include="..\..\src\IntegraRH.Engine\IntegraRH.Engine.csproj" />
+  </ItemGroup>
+
+</Project>

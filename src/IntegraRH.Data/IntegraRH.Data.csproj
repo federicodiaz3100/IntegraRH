@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>IntegraRH.Data</RootNamespace>
+    <AssemblyName>IntegraRH.Data</AssemblyName>
+    <Version>1.0.0</Version>
+    <Description>IntegraRH Data - Acceso a SQLite mediante Dapper y gestión de migraciones</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Microsoft.Data.Sqlite.Core (sin bundle nativo por defecto): el proveedor
+         nativo lo aporta bundle_e_sqlcipher, de modo que la salida contenga solo
+         e_sqlcipher.dll y NO e_sqlite3.dll -->
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="8.0.10" />
+    <!-- Bundle SQLCipher: empaqueta e_sqlcipher (SQLite + capa SQLCipher/OpenSSL) -->
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlcipher" Version="2.1.11" />
+    <!-- core anclado explícito: bundle_e_sqlcipher 2.1.11 requiere core 2.1.11;
+         anclarlo evita que la resolución elija una versión intermedia incompatible -->
+    <PackageReference Include="SQLitePCLRaw.core" Version="2.1.11" />
+    <!-- DPAPI (ProtectedData) para la protección de la passphrase en Windows -->
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+    <!-- Dapper: micro-ORM liviano, queries directos sin magia -->
+    <PackageReference Include="Dapper" Version="2.1.35" />
+    <!-- DI abstractions para IServiceCollection en ServiceCollectionExtensions -->
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" />
+    <!-- Logging abstractions: ILogger<SqliteRepository> opcional en el repositorio -->
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\IntegraRH.Core\IntegraRH.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- El schema SQLite se copia al directorio de salida para que el servicio
+         pueda inicializar la DB en el primer arranque -->
+    <None Update="Migrations\schema_sqlite.sql">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <!-- GATE-1: aplanar la copia a la RAÍZ de la salida (junto al .exe y integrarh.db),
+           no bajo Migrations\, para que el comando operativo path-free
+           sqlite3.exe integrarh.db ".read schema_sqlite.sql" funcione tal cual -->
+      <TargetPath>schema_sqlite.sql</TargetPath>
+    </None>
+  </ItemGroup>
+
+</Project>
