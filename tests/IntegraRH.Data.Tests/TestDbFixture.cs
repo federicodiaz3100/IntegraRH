@@ -99,6 +99,7 @@ CREATE TABLE Config_Endpoints (
     CheckpointCampo      TEXT    NULL,
     CheckpointTipo       TEXT    NULL,
     CheckpointOperador   TEXT    NULL,
+    Tratar404ComoFallida INTEGER NOT NULL DEFAULT 0,
     EsActivo       INTEGER NOT NULL DEFAULT 1,
     FechaCreacion  TEXT    NOT NULL DEFAULT (datetime('now'))
 );

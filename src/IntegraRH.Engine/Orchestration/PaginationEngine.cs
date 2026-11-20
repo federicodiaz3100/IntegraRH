@@ -338,6 +338,10 @@ public class PaginationEngine
                         && endpoint.MetodoHTTP.Equals("GET", StringComparison.OrdinalIgnoreCase)
                         && paginaActual == endpoint.PaginaInicial)
                     {
+                        // Guardia M1: con la marca del endpoint, el 404 es lectura fallida del lote.
+                        if (endpoint.Tratar404ComoFallida)
+                            ctx.EndpointsConLecturaFallida.Add(endpointID);
+
                         _log.LogWarning(
                             "[Ingest] HTTP 404 en '{Ep}' (primera página) — interpretado como colección vacía (0 registros).",
                             endpoint.NombreEndpoint);
@@ -548,6 +552,11 @@ public class PaginationEngine
                     "[Ingest][Catálogo] {Ep}: {N} código(s) AUTO dados de baja lógica (ausentes en la captura).",
                     endpoint.NombreEndpoint, retirados);
         }
+
+        // Lectura incompleta: el lado derecho de una reconciliación no puede tomarse como
+        // "no existe en destino" (guardia M1, ReconcileTransform).
+        if (result.TieneErrores)
+            ctx.EndpointsConLecturaFallida.Add(endpointID);
 
         result.TotalPaginas = totalPaginas;
         return result;

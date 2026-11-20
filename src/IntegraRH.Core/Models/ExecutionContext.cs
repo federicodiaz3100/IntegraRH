@@ -58,6 +58,14 @@ public class IntegrationContext
     public bool HuboErroresOutbound { get; set; } = false;
     public bool HuboErroresValidacion { get; set; }
 
+    /// <summary>
+    /// Endpoints cuya lectura INBOUND tuvo al menos una página con error en este lote (HTTP no
+    /// exitoso, excepción o página no procesable). Su foto está incompleta: una reconciliación que
+    /// usa ese endpoint como lado derecho no puede clasificar ausencias (C1/C6) sin riesgo de alta
+    /// duplicada. Lo llena el motor de paginación; no se persiste entre lotes.
+    /// </summary>
+    public HashSet<int> EndpointsConLecturaFallida { get; } = new();
+
     /// <summary>No se persiste ni se comparte entre corridas: solo respuestas confirmadas por el dispatcher.</summary>
     public List<RespuestaOutboundConfirmada> RespuestasConfirmadas { get; } = new();
 

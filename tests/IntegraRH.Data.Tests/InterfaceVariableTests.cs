@@ -327,6 +327,17 @@ public sealed class InterfaceVariableTests : IDisposable
     }
 
     [Fact]
+    public async Task Fallback_RutaRaiz_CuerpoTextoPlano_DevuelveElValor()
+    {
+        // P4: el alta responde el id como texto plano (sin objeto JSON). La ruta "$" devuelve "2207".
+        var vars = F3TestDb.Variables(); vars[0].RutaRespuestaFallback = "$";
+        await _db.Repo.SaveInterfaceVariablesAsync(11, vars); _db.Fila(null);
+        var ctx = F3TestDb.Contexto();
+        ctx.RespuestasConfirmadas.Add(new(11, 101, 101, 84, "A", "{\"fileNumber\":\"123\"}", "2207"));
+        Assert.Equal("2207", (await Resolver(ctx).ResolverJsonAsync("\"{{idPerson}}\"")).Json);
+    }
+
+    [Fact]
     public async Task Fallback_Ambiguo_NoSeleccionaPrimerResultado()
     {
         await Guardar(); var ctx = F3TestDb.Contexto();

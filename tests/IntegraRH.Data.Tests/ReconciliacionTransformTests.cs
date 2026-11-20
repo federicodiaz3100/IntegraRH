@@ -237,7 +237,7 @@ CREATE TABLE Config_EndpointParams (ParamID INTEGER PRIMARY KEY, EndpointID INTE
 CREATE TABLE Config_EndpointColumnMappings (MappingID INTEGER PRIMARY KEY, EndpointID INTEGER, RutaJSON TEXT, NombreColumna TEXT, TipoDato TEXT, EsClave INTEGER, Orden INTEGER, EsActivo INTEGER);
 CREATE TABLE Config_Interfaces (InterfaceID INTEGER PRIMARY KEY AUTOINCREMENT, NombreInterface TEXT NOT NULL);
 CREATE TABLE Config_Endpoints (EndpointID INTEGER PRIMARY KEY AUTOINCREMENT, SistemaOrigen TEXT NOT NULL, NombreEndpoint TEXT NOT NULL, URL_Base TEXT NOT NULL DEFAULT 'http://x', RutaEndpoint TEXT NOT NULL DEFAULT '/y', MetodoHTTP TEXT NOT NULL DEFAULT 'GET', TablaStagingDestino TEXT NOT NULL DEFAULT 'Staging_GenericData', EsActivo INTEGER NOT NULL DEFAULT 1,
-AuthID INTEGER, SinApi INTEGER DEFAULT 0, TipoBody TEXT DEFAULT 'NONE', BodyTemplate TEXT, TenantCode TEXT,
+AuthID INTEGER, SinApi INTEGER DEFAULT 0, Tratar404ComoFallida INTEGER NOT NULL DEFAULT 0, TipoBody TEXT DEFAULT 'NONE', BodyTemplate TEXT, TenantCode TEXT,
 SoportaPaginacion INTEGER DEFAULT 0, TipoPaginacion TEXT, JSONPath_PaginaActual TEXT, JSONPath_TotalPaginas TEXT,
 JSONPath_TotalRegistros TEXT, JSONPath_EsUltimaPagina TEXT, JSONPath_CursorSiguiente TEXT, NombreParamPagina TEXT,
 NombreParamTamano TEXT, TamanoPagina INTEGER, JSONPath_NodosDatos TEXT DEFAULT '$.data', PaginaInicial INTEGER DEFAULT 1,

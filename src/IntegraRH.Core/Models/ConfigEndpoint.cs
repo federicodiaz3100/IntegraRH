@@ -27,6 +27,13 @@ public class ConfigEndpoint
     public bool SinApi { get; set; } = false;
 
     /// <summary>
+    /// Guardia M1: si es true, un 404 en la primera página de un GET se toma como lectura fallida
+    /// del lote (la reconciliación que lee este endpoint queda no concluyente). Si es false, el 404
+    /// se interpreta como colección vacía, como hasta ahora. Default false.
+    /// </summary>
+    public bool Tratar404ComoFallida { get; set; } = false;
+
+    /// <summary>
     /// Placeholder de URL para endpoints virtuales (<see cref="SinApi"/>). Satisface el NOT NULL de
     /// URL_Base/RutaEndpoint sin apuntar a ningún recurso real; el motor nunca llama a un endpoint SinApi.
     /// </summary>

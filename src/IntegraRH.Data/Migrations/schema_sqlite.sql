@@ -101,6 +101,9 @@ CREATE TABLE IF NOT EXISTS Config_Endpoints (
     -- sus Config_FieldMappings definen las columnas del catálogo y la carga es manual.
     -- Flip MANUAL→AUTO sin migración: completar URL_Base/RutaEndpoint/AuthID y poner SinApi=0.
     SinApi                  INTEGER NOT NULL DEFAULT 0,
+    -- Guardia M1: con 1, un 404 en la primera página de un GET cuenta como lectura fallida
+    -- (el lado derecho de una reconciliación queda no concluyente). Con 0, es colección vacía.
+    Tratar404ComoFallida    INTEGER NOT NULL DEFAULT 0,
     TipoBody                TEXT    NOT NULL DEFAULT 'NONE',
     BodyTemplate            TEXT    NULL,
     PreRequestScript        TEXT    NULL,
