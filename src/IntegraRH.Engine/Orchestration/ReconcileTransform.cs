@@ -142,6 +142,26 @@ public class ReconcileTransform : ITransformStep
                 lst.Add(f);
             }
 
+            // ── Guardia M1: lectura del lado derecho con error en el lote ──
+            // Si la lectura del destino falló (HTTP no exitoso, excepción o página con error), la
+            // foto del destino está incompleta y una clave ausente no prueba que el empleado no
+            // exista. No se clasifica ni se encola nada: C6 con alta configurada crearía un
+            // duplicado. Se usa fallo del paso (no SKIP/NOTOUCH/CUARENTENA por entidad): esas
+            // acciones afirman una clasificación confiable por entidad, y acá no la hay. El
+            // resultado queda visible en el DetalleError del paso y en el log del lote, y bloquea
+            // los pasos que dependen de esta reconciliación.
+            if (ctx.EndpointsConLecturaFallida.Contains(rec.EndpointID_Derecha))
+            {
+                var msgM1 =
+                    $"[Reconcile] Lote {ctx.LoteID}: la lectura del lado derecho (endpoint {rec.EndpointID_Derecha}, " +
+                    $"reconciliación '{rec.Nombre}') tuvo páginas con error (HTTP no exitoso, excepción o página " +
+                    "no procesable). La reconciliación queda no concluyente: no se clasificó ni se encoló nada. " +
+                    "Revise el paso INBOUND de ese endpoint en el log del lote y reejecute el lote.";
+                _log.LogWarning(msgM1);
+                ctx.ResultadosReconciliacion[rec.ReconciliacionID] = msgM1;
+                return StepResult.Fail(msgM1);
+            }
+
             // ── Guarda del lado derecho (antes de clasificar: garantiza que no se encola nada) ──
             // Un DERECHA sin claves útiles es ambiguo por construcción: destino realmente vacío
             // (tenant nuevo) o lectura que devolvió 200 con cero nodos. No se decide desde acá,

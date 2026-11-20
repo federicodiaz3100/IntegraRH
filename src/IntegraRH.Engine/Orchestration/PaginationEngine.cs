@@ -549,6 +549,11 @@ public class PaginationEngine
                     endpoint.NombreEndpoint, retirados);
         }
 
+        // Lectura incompleta: el lado derecho de una reconciliación no puede tomarse como
+        // "no existe en destino" (guardia M1, ReconcileTransform).
+        if (result.TieneErrores)
+            ctx.EndpointsConLecturaFallida.Add(endpointID);
+
         result.TotalPaginas = totalPaginas;
         return result;
     }
