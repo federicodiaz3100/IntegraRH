@@ -338,6 +338,10 @@ public class PaginationEngine
                         && endpoint.MetodoHTTP.Equals("GET", StringComparison.OrdinalIgnoreCase)
                         && paginaActual == endpoint.PaginaInicial)
                     {
+                        // Guardia M1: con la marca del endpoint, el 404 es lectura fallida del lote.
+                        if (endpoint.Tratar404ComoFallida)
+                            ctx.EndpointsConLecturaFallida.Add(endpointID);
+
                         _log.LogWarning(
                             "[Ingest] HTTP 404 en '{Ep}' (primera página) — interpretado como colección vacía (0 registros).",
                             endpoint.NombreEndpoint);

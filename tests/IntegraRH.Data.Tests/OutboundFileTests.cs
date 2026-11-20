@@ -139,6 +139,7 @@ CREATE TABLE Config_Endpoints (
     EndpointID INTEGER PRIMARY KEY AUTOINCREMENT,
     SistemaOrigen TEXT NOT NULL DEFAULT 'SYS',
     AuthID INTEGER NULL,
+    Tratar404ComoFallida INTEGER NOT NULL DEFAULT 0,
     NombreEndpoint TEXT NOT NULL DEFAULT 'ep',
     URL_Base TEXT NOT NULL,
     RutaEndpoint TEXT NOT NULL DEFAULT '/x',

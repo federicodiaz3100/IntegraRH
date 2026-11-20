@@ -315,6 +315,8 @@ public partial class SqliteRepository : IRepository
                 // Endpoint virtual/sin API: ancla de schema para dominios de referencia sin API.
                 // Con SinApi=1 el endpoint no se captura; la carga del catálogo es manual.
                 ("SinApi",               "INTEGER NOT NULL DEFAULT 0"),
+                // Guardia M1: 404 en la primera página de un GET = lectura fallida (no colección vacía).
+                ("Tratar404ComoFallida", "INTEGER NOT NULL DEFAULT 0"),
             }),
             ("Config_TransformMappings", new[]
             {
@@ -702,7 +704,8 @@ public partial class SqliteRepository : IRepository
                      JSONPath_EsUltimaPagina, JSONPath_CursorSiguiente,
                      NombreParamPagina, NombreParamTamano, TamanoPagina,
                      JSONPath_NodosDatos, PaginaInicial, EsActivo,
-                     CheckpointHabilitado, CheckpointCampo, CheckpointTipo, CheckpointOperador
+                     CheckpointHabilitado, CheckpointCampo, CheckpointTipo, CheckpointOperador,
+                     Tratar404ComoFallida
               FROM Config_Endpoints
               WHERE EndpointID = @id AND EsActivo = 1",
             new { id = endpointID });
@@ -757,6 +760,7 @@ public partial class SqliteRepository : IRepository
         MetodoHTTP           = (string)row.MetodoHTTP,
         TablaStagingDestino  = (string)row.TablaStagingDestino,
         SinApi               = row.SinApi is not null && (long)row.SinApi == 1,
+        Tratar404ComoFallida = row.Tratar404ComoFallida is not null && (long)row.Tratar404ComoFallida == 1,
         TipoBody             = (string)row.TipoBody,
         BodyTemplate         = (string?)row.BodyTemplate,
         TenantCode           = (string?)row.TenantCode,
@@ -997,7 +1001,8 @@ public partial class SqliteRepository : IRepository
                      JSONPath_EsUltimaPagina, JSONPath_CursorSiguiente,
                      NombreParamPagina, NombreParamTamano, TamanoPagina,
                      JSONPath_NodosDatos, PaginaInicial, EsActivo,
-                     CheckpointHabilitado, CheckpointCampo, CheckpointTipo, CheckpointOperador
+                     CheckpointHabilitado, CheckpointCampo, CheckpointTipo, CheckpointOperador,
+                     Tratar404ComoFallida
               FROM Config_Endpoints ORDER BY SistemaOrigen, NombreEndpoint");
         return rows.Select(r => (ConfigEndpoint)MapEndpoint(r)).ToList();
     }
@@ -1013,7 +1018,8 @@ public partial class SqliteRepository : IRepository
                      JSONPath_EsUltimaPagina, JSONPath_CursorSiguiente,
                      NombreParamPagina, NombreParamTamano, TamanoPagina,
                      JSONPath_NodosDatos, PaginaInicial, EsActivo,
-                     CheckpointHabilitado, CheckpointCampo, CheckpointTipo, CheckpointOperador
+                     CheckpointHabilitado, CheckpointCampo, CheckpointTipo, CheckpointOperador,
+                     Tratar404ComoFallida
               FROM Config_Endpoints WHERE EndpointID = @id", new { id = endpointID });
         if (row is null) return null;
         var ep = (ConfigEndpoint)MapEndpoint(row);

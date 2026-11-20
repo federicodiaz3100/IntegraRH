@@ -176,6 +176,62 @@ public sealed class IF16M1GuardiaLecturaTests : IDisposable
         Assert.Equal(1, Payloads(EndpointAlta));
     }
 
+    // ── 6. 404 en primera página, marca=0 (default): colección vacía, clasificación actual (C6, alta) ──
+
+    [Fact]
+    public async Task PrimeraPagina404_SinMarca_ClasificaC6_yEncolaAlta()
+    {
+        var http = new HttpScript(() => Respuesta(404, "{}"));
+        var ctx = await LeerDerechaAsync(http);
+        Assert.Empty(ctx.EndpointsConLecturaFallida);
+
+        var r = await Reconciliar(ctx);
+
+        Assert.True(r.Exitoso, r.DetalleError);
+        Assert.Equal(1, Payloads(EndpointAlta));
+        var d = Assert.Single(await _db.Repo.GetReconciliacionDetalleAsync(LoteID));
+        Assert.Equal("C6", d.Codigo);
+    }
+
+    // ── 7. 404 en primera página, marca=1: lectura fallida, no concluyente, sin alta ──
+
+    [Fact]
+    public async Task PrimeraPagina404_ConMarca_NoConcluye_SinAlta()
+    {
+        MarcarTratar404(EndpointDerecha);
+        var http = new HttpScript(() => Respuesta(404, "{}"));
+        var ctx = await LeerDerechaAsync(http);
+        Assert.Contains(EndpointDerecha, ctx.EndpointsConLecturaFallida);
+
+        var r = await Reconciliar(ctx);
+
+        await AfirmarNoConcluyenteAsync(ctx, r);
+    }
+
+    // ── 8. 200 con cero registros, marca=1: sigue siendo lectura correcta (C6, alta) ──
+
+    [Fact]
+    public async Task LecturaCorrectaSinRegistros_ConMarca404_SigueClasificandoC6()
+    {
+        MarcarTratar404(EndpointDerecha);
+        var http = new HttpScript(() => Respuesta(200, "{\"data\":[]}"));
+        var ctx = await LeerDerechaAsync(http);
+        Assert.Empty(ctx.EndpointsConLecturaFallida);
+
+        var r = await Reconciliar(ctx);
+
+        Assert.True(r.Exitoso, r.DetalleError);
+        Assert.Equal(1, Payloads(EndpointAlta));
+        var d = Assert.Single(await _db.Repo.GetReconciliacionDetalleAsync(LoteID));
+        Assert.Equal("C6", d.Codigo);
+    }
+
+    private void MarcarTratar404(int endpointID)
+    {
+        using var c = _db.Open();
+        c.Execute("UPDATE Config_Endpoints SET Tratar404ComoFallida=1 WHERE EndpointID=@e", new { e = endpointID });
+    }
+
     private async Task AfirmarNoConcluyenteAsync(IntegrationContext ctx, StepResult r)
     {
         Assert.False(r.Exitoso);
