@@ -182,6 +182,7 @@ CREATE TABLE Config_InterfaceSteps (
     EndpointID_Outbound INTEGER NULL,
     TransformHandler    TEXT    NULL,
     TenantId            TEXT    NULL,
+    TenantHeaderNombre  TEXT    NULL,
     ModoIncremental     INTEGER NOT NULL DEFAULT 0,
     BodyTemplate        TEXT    NULL,
     Filtro              TEXT    NULL,

@@ -72,13 +72,13 @@ public class OutboundDispatcher
     /// </summary>
     public async Task<(int EnCola, int Enviados, string? FalloResumen)> DispatchAsync(
         IntegrationContext ctx, int endpointIDDestino, string? tenantId = null,
-        CancellationToken ct = default, long? stepID = null)
+        CancellationToken ct = default, long? stepID = null, string? tenantHeaderNombre = null)
     {
         var slot = _porDestino.GetOrAdd(endpointIDDestino, _ => new SemaphoreSlim(1, 1));
         await slot.WaitAsync(ct);
         try
         {
-            return await DrenarAsync(ctx, endpointIDDestino, tenantId, ct, stepID);
+            return await DrenarAsync(ctx, endpointIDDestino, tenantId, tenantHeaderNombre, ct, stepID);
         }
         finally
         {
@@ -87,7 +87,8 @@ public class OutboundDispatcher
     }
 
     private async Task<(int EnCola, int Enviados, string? FalloResumen)> DrenarAsync(
-        IntegrationContext ctx, int endpointIDDestino, string? tenantId, CancellationToken ct, long? stepID)
+        IntegrationContext ctx, int endpointIDDestino, string? tenantId, string? tenantHeaderNombre,
+        CancellationToken ct, long? stepID)
     {
         Task<long> IniciarAsync(OutboundPayload payload) => _repo.IniciarDespachoAsync(new OutboundDespacho
         {
@@ -181,8 +182,10 @@ public class OutboundDispatcher
             if (!string.IsNullOrWhiteSpace(subKey))
                 headers[auth!.GetParam("SubscriptionKeyHeader") ?? "Ocp-Apim-Subscription-Key"] = subKey;
 
+            // Nombre del header del tenant: paso → autenticación → 'X-Tenant-Id' (mismo criterio que el inbound).
+            var nombreTenantHeader = TenantHeaderResolver.Nombre(tenantHeaderNombre, auth);
             if (!string.IsNullOrWhiteSpace(tenantId))
-                headers[auth?.GetParam("TenantHeader") ?? "X-Tenant-Id"] = tenantId;
+                headers[nombreTenantHeader] = tenantId;
 
             // Headers estáticos del endpoint (Config_EndpointHeaders), como en PaginationEngine.
             declaracionesHeaders.AddRange(headers);
@@ -192,7 +195,7 @@ public class OutboundDispatcher
                 headers[h.HeaderNombre] = h.HeaderValor;
             }
             tenantAcreditado = TenantHeaderScope.TryResolve(tenantId,
-                auth?.GetParam("TenantHeader") ?? "X-Tenant-Id", declaracionesHeaders, headers, out tenantEfectivo);
+                nombreTenantHeader, declaracionesHeaders, headers, out tenantEfectivo);
         }
 
         var pendientes = await _repo.GetPendingOutboundAsync(endpointIDDestino, ct);

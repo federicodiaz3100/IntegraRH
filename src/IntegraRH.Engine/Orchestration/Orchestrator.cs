@@ -390,7 +390,8 @@ public class Orchestrator
 
         var result = await _pagination.IngestAsync(
             ctx, step.EndpointID_Inbound.Value, step.TenantId, step.ModoIncremental,
-            step.BodyTemplate, pasoBase: step.OrdenPaso * 10, ct: ct);
+            step.BodyTemplate, pasoBase: step.OrdenPaso * 10,
+            tenantHeaderNombre: step.TenantHeaderNombre, ct: ct);
         ctx.TotalRegistros += result.TotalRegistros;
         ctx.Auditoria = ctx.Auditoria.Sumar(result.Auditoria); // desglose acumulado del lote
         ctx.PaginasConError += result.PaginasError;
@@ -500,7 +501,8 @@ public class Orchestrator
         try
         {
             var (enCola, enviados, falloResumen) = await _outbound.DispatchAsync(
-                ctx, step.EndpointID_Outbound.Value, step.TenantId, ct, stepID);
+                ctx, step.EndpointID_Outbound.Value, step.TenantId, ct, stepID,
+                tenantHeaderNombre: step.TenantHeaderNombre);
 
             // Payloads sin entregar (REINTENTO/ERROR): el lote NO está "completo" del todo; se
             // marca para elevar el estado final a CON_ERRORES (no COMPLETADO en verde).

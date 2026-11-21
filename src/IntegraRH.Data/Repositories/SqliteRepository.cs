@@ -660,7 +660,7 @@ public partial class SqliteRepository : IRepository
     {
         var rows = await conn.QueryAsync<dynamic>(
             @"SELECT StepID, InterfaceID, OrdenPaso, TipoPaso AS TipoPasoRaw,
-                     EndpointID_Inbound, EndpointID_Outbound, TransformHandler, TenantId,
+                     EndpointID_Inbound, EndpointID_Outbound, TransformHandler, TenantId, TenantHeaderNombre,
                      ModoIncremental, BodyTemplate, Filtro, ReconciliacionID, RequiereReconciliacionID, EsActivo
               FROM Config_InterfaceSteps
               WHERE InterfaceID = @id
@@ -680,6 +680,7 @@ public partial class SqliteRepository : IRepository
                 EndpointID_Outbound = r.EndpointID_Outbound is null ? null : (int?)(long)r.EndpointID_Outbound,
                 TransformHandler    = (string?)r.TransformHandler,
                 TenantId            = (string?)r.TenantId,
+                TenantHeaderNombre  = (string?)r.TenantHeaderNombre,
                 ModoIncremental     = (long)r.ModoIncremental == 1,
                 BodyTemplate        = (string?)r.BodyTemplate,
                 Filtro              = (string?)r.Filtro,
@@ -1287,12 +1288,13 @@ public partial class SqliteRepository : IRepository
                 await conn.ExecuteAsync(
                     @"INSERT INTO Config_InterfaceSteps
                         (InterfaceID, OrdenPaso, TipoPaso, EndpointID_Inbound, EndpointID_Outbound,
-                         TransformHandler, TenantId, ModoIncremental, BodyTemplate, Filtro, ReconciliacionID, RequiereReconciliacionID, EsActivo)
-                      VALUES (@id, @Orden, @Tipo, @In, @Out, @Transform, @Tenant, @Incr, @Body, @Filtro, @Recon, @Requerida, @Activo)",
+                         TransformHandler, TenantId, TenantHeaderNombre, ModoIncremental, BodyTemplate, Filtro, ReconciliacionID, RequiereReconciliacionID, EsActivo)
+                      VALUES (@id, @Orden, @Tipo, @In, @Out, @Transform, @Tenant, @TenantHeader, @Incr, @Body, @Filtro, @Recon, @Requerida, @Activo)",
                     new {
                         id = interfaceID, Orden = orden++, Tipo = s.TipoPasoRaw,
                         In = s.EndpointID_Inbound, Out = s.EndpointID_Outbound,
                         Transform = s.TransformHandler, Tenant = s.TenantId,
+                        TenantHeader = string.IsNullOrWhiteSpace(s.TenantHeaderNombre) ? null : s.TenantHeaderNombre.Trim(),
                         Incr = s.ModoIncremental ? 1 : 0, Body = s.BodyTemplate,
                         Filtro = s.Filtro,
                         Recon = s.ReconciliacionID,
