@@ -115,7 +115,7 @@ public class FieldMappingAutoConfigurator
                 headers[auth.GetParam("SubscriptionKeyHeader") ?? "Ocp-Apim-Subscription-Key"] = subKey;
 
             if (!string.IsNullOrWhiteSpace(tenantId))
-                headers[auth.GetParam("TenantHeader") ?? "X-Tenant-Id"] = tenantId;
+                headers[TenantHeaderResolver.Nombre(null, auth)] = tenantId;
         }
 
         foreach (var h in endpoint.Headers.Where(h => h.EsActivo && !h.EsDinamico))

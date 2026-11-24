@@ -135,11 +135,18 @@ public class ConfigInterfaceStep
 
     /// <summary>
     /// Tenant con el que se ejecuta este paso (sistemas multi-tenant como Visma).
-    /// Su valor se envía en el header de tenant (default 'X-Tenant-Id') y se registra
+    /// Su valor se envía en el header indicado por <see cref="TenantHeaderNombre"/> y se registra
     /// en cada fila de staging para trazabilidad. Null = endpoint no multi-tenant.
     /// El endpoint se define una sola vez; el tenant vive en el paso de la interfaz.
     /// </summary>
     public string? TenantId             { get; set; }
+
+    /// <summary>
+    /// Nombre del header donde viaja <see cref="TenantId"/> en este paso (ej: 'X-RAET-Tenant-Id').
+    /// Null o vacío = se usa el parámetro TenantHeader de la autenticación y, si tampoco existe,
+    /// 'X-Tenant-Id'. Ver <see cref="TenantHeaderResolver"/>.
+    /// </summary>
+    public string? TenantHeaderNombre   { get; set; }
 
     /// <summary>
     /// Si es true, el ingest de este paso registra solo novedades (nuevos + modificados)

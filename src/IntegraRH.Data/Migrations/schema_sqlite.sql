@@ -267,7 +267,8 @@ CREATE TABLE IF NOT EXISTS Config_InterfaceSteps (
     EndpointID_Inbound      INTEGER NULL,
     EndpointID_Outbound     INTEGER NULL,
     TransformHandler        TEXT    NULL,
-    TenantId                TEXT    NULL,  -- tenant para sistemas multi-tenant (ej: Visma). Se envía en header X-Tenant-Id
+    TenantId                TEXT    NULL,  -- tenant para sistemas multi-tenant (ej: Visma). Valor que viaja en el header TenantHeaderNombre
+    TenantHeaderNombre      TEXT    NULL,  -- nombre del header del tenant en este paso; NULL = TenantHeader de la autenticacion, o 'X-Tenant-Id'
     ModoIncremental         INTEGER NOT NULL DEFAULT 0,  -- 1 = solo registra novedades (nuevo+modificado) vs ultima ejecucion
     BodyTemplate            TEXT    NULL,  -- override del BodyTemplate del endpoint para este paso (reemplazo total; soporta {{collect:...}})
     Filtro                  TEXT NULL,

@@ -9,7 +9,7 @@ internal static class TenantHeaderScope
     {
         tenant = string.Empty;
         bool EsTenant(string nombre) => nombre.Equals(nombreHeader, StringComparison.OrdinalIgnoreCase)
-            || nombre.Equals("X-Tenant-Id", StringComparison.OrdinalIgnoreCase);
+            || nombre.Equals(IntegraRH.Core.Models.TenantHeaderResolver.Default, StringComparison.OrdinalIgnoreCase);
         var valores = declaraciones.Where(h => EsTenant(h.Key)).Select(h => h.Value)
             .Distinct(StringComparer.Ordinal).ToList();
         var enviados = efectivos.Where(h => EsTenant(h.Key)).Select(h => h.Value)

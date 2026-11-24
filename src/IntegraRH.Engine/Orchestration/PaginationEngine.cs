@@ -56,8 +56,8 @@ public class PaginationEngine
 
     /// <summary>
     /// Ejecuta el ingest completo para un endpoint dentro de un lote, con tenant opcional.
-    /// Si tenantId no es null, se envía en el header de tenant (default 'X-Tenant-Id',
-    /// configurable vía Config_AuthParams.TenantHeader) y se registra en cada fila de staging.
+    /// Si tenantId no es null, se envía en el header de tenant (nombre según
+    /// <see cref="IntegraRH.Core.Models.TenantHeaderResolver"/>) y se registra en cada fila de staging.
     /// Si modoIncremental es true, solo se registran novedades (nuevos + modificados).
     /// Si bodyOverride no es vacío, REEMPLAZA el BodyTemplate del endpoint para esta
     /// ejecución (override a nivel paso de interfaz; ver Config_InterfaceSteps.BodyTemplate).
@@ -72,6 +72,7 @@ public class PaginationEngine
         bool modoIncremental,
         string? bodyOverride = null,
         int pasoBase = 40,
+        string? tenantHeaderNombre = null,
         CancellationToken ct = default)
     {
         // ── Cargar configuración del endpoint ─────────────────────────────────
@@ -105,19 +106,21 @@ public class PaginationEngine
 
         // ── Construir headers de autenticación ────────────────────────────────
         var declaracionesHeaders = new List<KeyValuePair<string, string>>();
-        var nombreTenantHeader = "X-Tenant-Id";
         var authHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["Accept"] = "application/json"
         };
-
+        ConfigAuthentication? authConfig = null;
         if (endpoint.AuthID.HasValue)
         {
-            var authConfig = await _repo.GetAuthAsync(endpoint.AuthID.Value, ct)
+            authConfig = await _repo.GetAuthAsync(endpoint.AuthID.Value, ct)
                 ?? throw new InvalidOperationException(
                     $"AuthID {endpoint.AuthID} no encontrado o inactivo.");
+        }
+        var nombreTenantHeader = TenantHeaderResolver.Nombre(tenantHeaderNombre, authConfig);
 
-            nombreTenantHeader = authConfig.GetParam("TenantHeader") ?? "X-Tenant-Id";
+        if (authConfig is not null)
+        {
             var authSpecificHeaders = await _authFactory.GetHeadersAsync(authConfig, ct);
             declaracionesHeaders.AddRange(authSpecificHeaders);
             foreach (var (k, v) in authSpecificHeaders)
@@ -134,23 +137,16 @@ public class PaginationEngine
                 authHeaders[subKeyHeader] = subKey;
                 _log.LogDebug("[Ingest] Subscription key agregada en header '{Header}'.", subKeyHeader);
             }
-
-            // Tenant (sistemas multi-tenant como Visma). El valor viene del paso de la
-            // interfaz (Config_InterfaceSteps.TenantId). El nombre del header es
-            // configurable vía Config_AuthParams.TenantHeader (default 'X-Tenant-Id').
-            if (!string.IsNullOrWhiteSpace(tenantId))
-            {
-                var tenantHeader = authConfig.GetParam("TenantHeader") ?? "X-Tenant-Id";
-                authHeaders[tenantHeader] = tenantId;
-                _log.LogDebug("[Ingest] Tenant '{Tenant}' agregado en header '{Header}'.",
-                    tenantId, tenantHeader);
-            }
         }
-        else if (!string.IsNullOrWhiteSpace(tenantId))
+
+        // Tenant (sistemas multi-tenant como Visma). El valor viene del paso de la interfaz
+        // (Config_InterfaceSteps.TenantId) y el nombre del header, de la resolución de
+        // TenantHeaderResolver (paso → autenticación → 'X-Tenant-Id').
+        if (!string.IsNullOrWhiteSpace(tenantId))
         {
-            // Endpoint sin auth pero con tenant → usar el header default.
-            authHeaders["X-Tenant-Id"] = tenantId;
-            _log.LogDebug("[Ingest] Tenant '{Tenant}' agregado en header 'X-Tenant-Id'.", tenantId);
+            authHeaders[nombreTenantHeader] = tenantId;
+            _log.LogDebug("[Ingest] Tenant '{Tenant}' agregado en header '{Header}'.",
+                tenantId, nombreTenantHeader);
         }
 
         // Agregar headers estáticos del endpoint
