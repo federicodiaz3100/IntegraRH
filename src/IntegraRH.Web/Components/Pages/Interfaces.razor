@@ -236,6 +236,9 @@ else
                                                 }
                                             </select>
                                         }
+                                        <input class="form-control form-control-sm font-monospace mt-1" @bind="s.TenantHeaderNombre"
+                                               placeholder="header del tenant (ej. X-Tenant-Id)" style="min-width:160px;"
+                                               title="Nombre del header donde viaja el tenant de este paso. Vacío = resolución por defecto (autenticación, luego X-Tenant-Id)." />
                                     </td>
                                     <td class="text-center">
                                         <input type="checkbox" class="form-check-input" @bind="s.ModoIncremental" />
