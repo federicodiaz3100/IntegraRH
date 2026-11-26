@@ -76,6 +76,7 @@ public partial class SqliteRepository : IRepository
 
         await MigrarColumnasAuditoriaAsync(conn, ct);
         await MigrarVariablesAsync(conn, ct);
+        await MigrarEstructurasAsync(conn, ct);
 
         // Ensanchar Staging_GenericData a Value001..Value{MaxColumnas} en bases ya creadas
         // con el tope histórico de 50. Idempotente y metadata-only (ALTER ADD no reescribe filas).

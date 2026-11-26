@@ -71,6 +71,8 @@ public static class ServiceCollectionExtensions
         // Primitiva de reconciliación origen->destino (anti-join + clasificación + enrutado por matriz)
         services.AddSingleton<IntegraRH.Core.Interfaces.ITransformStep,
             IntegraRH.Engine.Orchestration.ReconcileTransform>();
+        services.AddSingleton<IntegraRH.Core.Interfaces.ITransformStep,
+            IntegraRH.Engine.Orchestration.EstructurasVismaTransform>();
 
         services.AddSingleton<Orchestrator>(sp => new Orchestrator(
             sp.GetRequiredService<IRepository>(),

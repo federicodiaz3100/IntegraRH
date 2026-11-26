@@ -16,7 +16,7 @@ public partial class SqliteRepository
             CampoOrigen TEXT NOT NULL,
             CampoFiltro TEXT NOT NULL,
             ParametroCorrelacion TEXT NOT NULL,
-            TipoDato TEXT NOT NULL DEFAULT 'INTEGER' CHECK (TipoDato IN ('INTEGER','STRING')),
+            TipoDato TEXT NOT NULL DEFAULT 'INTEGER' CHECK (TipoDato IN ('INTEGER','STRING','FECHA')),
             EndpointIDFallback INTEGER NULL,
             CampoCorrelacionFallback TEXT NULL,
             RutaRespuestaFallback TEXT NULL,
@@ -38,6 +38,33 @@ public partial class SqliteRepository
     {
         using var tx = conn.BeginTransaction();
         await conn.ExecuteAsync(new CommandDefinition(VariablesDdl, transaction: tx, cancellationToken: ct));
+        // Base anterior: el CHECK de TipoDato no admite FECHA y SQLite no lo cambia con ALTER.
+        // Se reconstruye la tabla conservando InterfaceVariableID de cada fila.
+        var ddlActual = await conn.ExecuteScalarAsync<string?>(new CommandDefinition(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='Config_InterfaceVariables'",
+            transaction: tx, cancellationToken: ct));
+        if (ddlActual is not null && !ddlActual.Contains("'FECHA'", StringComparison.Ordinal))
+        {
+            await conn.ExecuteAsync(new CommandDefinition(
+                "DROP TABLE IF EXISTS Config_InterfaceVariables_new;", transaction: tx, cancellationToken: ct));
+            await conn.ExecuteAsync(new CommandDefinition(
+                VariablesDdl.Replace("Config_InterfaceVariables (", "Config_InterfaceVariables_new (", StringComparison.Ordinal),
+                transaction: tx, cancellationToken: ct));
+            await conn.ExecuteAsync(new CommandDefinition("""
+                INSERT INTO Config_InterfaceVariables_new (InterfaceVariableID, InterfaceID, Nombre, EndpointIDOrigen,
+                    CampoOrigen, CampoFiltro, ParametroCorrelacion, TipoDato, EndpointIDFallback,
+                    CampoCorrelacionFallback, RutaRespuestaFallback, EsActivo)
+                SELECT InterfaceVariableID, InterfaceID, Nombre, EndpointIDOrigen,
+                    CampoOrigen, CampoFiltro, ParametroCorrelacion, TipoDato, EndpointIDFallback,
+                    CampoCorrelacionFallback, RutaRespuestaFallback, EsActivo
+                FROM Config_InterfaceVariables
+                """, transaction: tx, cancellationToken: ct));
+            await conn.ExecuteAsync(new CommandDefinition(
+                "DROP TABLE Config_InterfaceVariables;", transaction: tx, cancellationToken: ct));
+            await conn.ExecuteAsync(new CommandDefinition(
+                "ALTER TABLE Config_InterfaceVariables_new RENAME TO Config_InterfaceVariables;",
+                transaction: tx, cancellationToken: ct));
+        }
         var columnas = (await conn.QueryAsync<string>(new CommandDefinition(
             "SELECT name FROM pragma_table_info('Config_TransformMappings')", transaction: tx, cancellationToken: ct)))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -53,6 +80,88 @@ public partial class SqliteRepository
                     transaction: tx, cancellationToken: ct));
         }
         tx.Commit();
+    }
+
+    /// <summary>Tablas de configuración de IF_ESTRUCTURAS. Idempotente; se llama desde el bootstrap.</summary>
+    private const string EstructurasEndpointsDdl = """
+        CREATE TABLE IF NOT EXISTS Config_EstructurasEndpoints (
+            TenantId    TEXT    NOT NULL,
+            Rol         TEXT    NOT NULL CHECK (Rol IN ('EMPLEADO','HISTORIAL')),
+            EndpointID  INTEGER NOT NULL REFERENCES Config_Endpoints(EndpointID),
+            PRIMARY KEY (TenantId, Rol)
+        );
+        """;
+
+    private const string EstructurasDominioDdl = """
+        CREATE TABLE IF NOT EXISTS Config_EstructurasDominio (
+            EstructuraID      INTEGER PRIMARY KEY AUTOINCREMENT,
+            TenantId          TEXT    NOT NULL,
+            Rol               TEXT    NOT NULL CHECK (Rol IN ('DOMINIO','PENDIENTE','FECHA_INICIO','FECHA_FIN')),
+            Codigo            TEXT    NOT NULL,
+            DominioID         INTEGER NULL REFERENCES Config_CatalogoDominios(DominioID),
+            IdTypeStructure   INTEGER NULL CHECK (IdTypeStructure IS NULL OR IdTypeStructure > 0),
+            EndpointIDOrigen  INTEGER NOT NULL REFERENCES Config_Endpoints(EndpointID),
+            CampoOrigen       TEXT    NOT NULL,
+            EsActivo          INTEGER NOT NULL DEFAULT 1,
+            UNIQUE (TenantId, Codigo)
+        );
+        """;
+
+    private const string EstructurasOperacionDdl = """
+        CREATE TABLE IF NOT EXISTS Config_EstructurasOperacion (
+            TenantId          TEXT    NOT NULL,
+            Operacion         TEXT    NOT NULL CHECK (Operacion IN ('ALTA','MODIFICACION')),
+            IdReasonType      INTEGER NOT NULL CHECK (IdReasonType > 0),
+            Reason            TEXT    NOT NULL CHECK (length(trim(Reason)) BETWEEN 1 AND 100),
+            FechaFinAbierta   TEXT    NOT NULL,
+            PRIMARY KEY (TenantId, Operacion)
+        );
+        """;
+
+    /// <summary>
+    /// Índice único filtrado: admite varias filas con IdTypeStructure NULL (áreas, inicio y fin)
+    /// y rechaza dos dominios con el mismo tipo en un tenant. Válido en SQLite y SQL Server.
+    /// </summary>
+    private const string EstructurasIndiceDdl = """
+        CREATE UNIQUE INDEX IF NOT EXISTS UX_EstrDominio_Tipo
+            ON Config_EstructurasDominio (TenantId, IdTypeStructure)
+            WHERE IdTypeStructure IS NOT NULL;
+        """;
+
+    private static async Task MigrarEstructurasAsync(SqliteConnection conn, CancellationToken ct)
+    {
+        using var tx = conn.BeginTransaction();
+        await conn.ExecuteAsync(new CommandDefinition(EstructurasEndpointsDdl, transaction: tx, cancellationToken: ct));
+        await conn.ExecuteAsync(new CommandDefinition(EstructurasDominioDdl, transaction: tx, cancellationToken: ct));
+        await conn.ExecuteAsync(new CommandDefinition(EstructurasOperacionDdl, transaction: tx, cancellationToken: ct));
+        await conn.ExecuteAsync(new CommandDefinition(EstructurasIndiceDdl, transaction: tx, cancellationToken: ct));
+        tx.Commit();
+    }
+
+    public async Task<IReadOnlyList<EstructuraEndpointConfig>> GetEstructurasEndpointsAsync(string tenantId, CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        return (await conn.QueryAsync<EstructuraEndpointConfig>(new CommandDefinition(
+            "SELECT TenantId, Rol, EndpointID FROM Config_EstructurasEndpoints WHERE TenantId=@tenantId",
+            new { tenantId }, cancellationToken: ct))).ToList();
+    }
+
+    public async Task<IReadOnlyList<EstructuraDominioConfig>> GetEstructurasDominiosAsync(string tenantId, CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        return (await conn.QueryAsync<EstructuraDominioConfig>(new CommandDefinition("""
+            SELECT TenantId, Rol, Codigo, DominioID, IdTypeStructure, EndpointIDOrigen, CampoOrigen, EsActivo
+            FROM Config_EstructurasDominio WHERE TenantId=@tenantId ORDER BY EstructuraID
+            """, new { tenantId }, cancellationToken: ct))).ToList();
+    }
+
+    public async Task<IReadOnlyList<EstructuraOperacionConfig>> GetEstructurasOperacionesAsync(string tenantId, CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        return (await conn.QueryAsync<EstructuraOperacionConfig>(new CommandDefinition("""
+            SELECT TenantId, Operacion, IdReasonType, Reason, FechaFinAbierta
+            FROM Config_EstructurasOperacion WHERE TenantId=@tenantId
+            """, new { tenantId }, cancellationToken: ct))).ToList();
     }
 
     public async Task<List<ConfigInterfaceVariable>> GetInterfaceVariablesAsync(int interfaceID, CancellationToken ct = default)

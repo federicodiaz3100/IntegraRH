@@ -26,7 +26,7 @@ public sealed class ConfigInterfaceVariable
         if (!EsIdentificador(Nombre) || !EsIdentificador(CampoOrigen) ||
             !EsIdentificador(CampoFiltro) || !EsIdentificador(ParametroCorrelacion))
             throw new InvalidOperationException("Variable: nombre, campos y parámetro deben ser identificadores simples.");
-        if (EndpointIDOrigen <= 0 || TipoDato is not ("INTEGER" or "STRING"))
+        if (EndpointIDOrigen <= 0 || TipoDato is not ("INTEGER" or "STRING" or "FECHA"))
             throw new InvalidOperationException($"Variable '{Nombre}': origen o tipo inválido.");
         if (EndpointIDFallback.HasValue)
         {

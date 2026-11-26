@@ -77,6 +77,9 @@ public static class Normalizacion
         {
             case "sfdate_mdyyyy_iso":
                 return ConvertirFechaSf(valor);
+            case "fecha_dia":
+                // Día calendario yyyy-MM-dd. ConvertirFechaSf ya convierte /Date(ms)/ en UTC.
+                return ConvertirFechaSf(valor) is { } fecha ? fecha[..10] : null;
             case "digits":
                 return NormalizarClave(valor, "digits");
             case "digits_dash":

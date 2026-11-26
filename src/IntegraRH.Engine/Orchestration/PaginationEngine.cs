@@ -337,6 +337,8 @@ public class PaginationEngine
                         // Guardia M1: con la marca del endpoint, el 404 es lectura fallida del lote.
                         if (endpoint.Tratar404ComoFallida)
                             ctx.EndpointsConLecturaFallida.Add(endpointID);
+                        // Colección vacía confirmada: el endpoint sí se leyó (aunque capturaCompleta quede en false).
+                        ctx.EndpointsLeidos.Add(endpointID);
 
                         _log.LogWarning(
                             "[Ingest] HTTP 404 en '{Ep}' (primera página) — interpretado como colección vacía (0 registros).",
@@ -553,6 +555,8 @@ public class PaginationEngine
         // "no existe en destino" (guardia M1, ReconcileTransform).
         if (result.TieneErrores)
             ctx.EndpointsConLecturaFallida.Add(endpointID);
+        else if (capturaCompleta)
+            ctx.EndpointsLeidos.Add(endpointID);
 
         result.TotalPaginas = totalPaginas;
         return result;

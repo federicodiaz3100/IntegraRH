@@ -65,6 +65,12 @@ public class IntegrationContext
     /// duplicada. Lo llena el motor de paginación; no se persiste entre lotes.
     /// </summary>
     public HashSet<int> EndpointsConLecturaFallida { get; } = new();
+    /// <summary>
+    /// Endpoints INBOUND cuya lectura en este lote terminó completa, o cuyo GET primera página
+    /// devolvió 404 (colección vacía). Una página omitida en simulación no cuenta. Lo llena el
+    /// motor de paginación; no se persiste entre lotes.
+    /// </summary>
+    public HashSet<int> EndpointsLeidos { get; } = new();
 
     /// <summary>No se persiste ni se comparte entre corridas: solo respuestas confirmadas por el dispatcher.</summary>
     public List<RespuestaOutboundConfirmada> RespuestasConfirmadas { get; } = new();

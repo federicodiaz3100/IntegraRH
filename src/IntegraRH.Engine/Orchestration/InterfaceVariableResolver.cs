@@ -75,6 +75,8 @@ public sealed class InterfaceVariableResolver(IRepository repo, IntegrationConte
             if (respuestas.Count == 1)
                 valor = LeerEscalar(respuestas[0].RespuestaJson, variable.RutaRespuestaFallback!);
         }
+        if (variable.TipoDato == "FECHA" && string.IsNullOrWhiteSpace(valor))
+            throw new VariableNoDisponibleException(nombre, "fecha vacía.", pendiente: false);
         if (string.IsNullOrWhiteSpace(valor))
             throw new VariableNoDisponibleException(nombre, "dato pendiente; requiere una consulta o un alta confirmada de esta corrida.");
         JsonNode nodo;
@@ -84,6 +86,14 @@ public sealed class InterfaceVariableResolver(IRepository repo, IntegrationConte
                 throw new VariableNoDisponibleException(nombre, "el valor no es un entero válido.", false);
             valor = numero.ToString(CultureInfo.InvariantCulture);
             nodo = JsonValue.Create(numero)!;
+        }
+        else if (variable.TipoDato == "FECHA")
+        {
+            var normalizada = Normalizacion.AplicarTransformacion(valor, "fecha_dia");
+            if (normalizada is null)
+                throw new VariableNoDisponibleException(nombre, "fecha no parseable.", pendiente: false);
+            valor = normalizada;
+            nodo = JsonValue.Create(valor)!;
         }
         else nodo = JsonValue.Create(valor)!;
         _valores[nombre] = (valor, nodo);

@@ -203,6 +203,13 @@ public interface IRepository
     /// </summary>
     Task<List<StagingRow>> GetStagingLoteAsync(long loteID, CancellationToken ct = default);
 
+    /// <summary>Configuración de estructuras (IF_ESTRUCTURAS) por tenant: endpoints de rol.</summary>
+    Task<IReadOnlyList<EstructuraEndpointConfig>> GetEstructurasEndpointsAsync(string tenantId, CancellationToken ct = default);
+    /// <summary>Configuración de estructuras (IF_ESTRUCTURAS) por tenant: dominios y campos de origen.</summary>
+    Task<IReadOnlyList<EstructuraDominioConfig>> GetEstructurasDominiosAsync(string tenantId, CancellationToken ct = default);
+    /// <summary>Configuración de estructuras (IF_ESTRUCTURAS) por tenant: motivos de alta y modificación.</summary>
+    Task<IReadOnlyList<EstructuraOperacionConfig>> GetEstructurasOperacionesAsync(string tenantId, CancellationToken ct = default);
+
     /// <summary>
     /// Valores DISTINCT no vacíos de un campo mapeado (NombreCampoDestino) en el
     /// último lote de staging del endpoint indicado, ordenados alfabéticamente.
