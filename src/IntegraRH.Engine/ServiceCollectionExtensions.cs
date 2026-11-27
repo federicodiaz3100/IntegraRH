@@ -84,7 +84,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<TokenRefreshService>(),
             sp.GetRequiredService<IEnumerable<ITransformStep>>(),
             sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Orchestrator>>(),
-            leaseEjecucionSegundos));
+            leaseEjecucionSegundos,
+            sp.GetService<IncidenciaRegistrador>()));
 
         // ── Worker (scheduler loop) ───────────────────────────────────────────
         services.AddSingleton<EngineWorker>(sp => new EngineWorker(

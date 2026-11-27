@@ -27,6 +27,7 @@ public class Orchestrator
     private readonly IntegraRH.Engine.Auth.TokenRefreshService _tokenRefresh;
     private readonly IEnumerable<ITransformStep> _transforms;
     private readonly ILogger<Orchestrator> _log;
+    private readonly IncidenciaRegistrador? _incidencias;
 
     /// <summary>
     /// Identificador de esta instancia del Engine para la reserva de trabajo (§10.6):
@@ -51,9 +52,11 @@ public class Orchestrator
         IntegraRH.Engine.Auth.TokenRefreshService tokenRefresh,
         IEnumerable<ITransformStep> transforms,
         ILogger<Orchestrator> log,
-        int leaseEjecucionSegundos = 300)
+        int leaseEjecucionSegundos = 300,
+        IncidenciaRegistrador? incidencias = null)
     {
         _repo         = repo;
+        _incidencias  = incidencias;
         _logger       = logger;
         _pagination   = pagination;
         _outbound     = outbound;
@@ -162,6 +165,27 @@ public class Orchestrator
                     .Deserialize<Dictionary<string, string>>(jsonParams)
                     ?? new Dictionary<string, string>();
 
+            // Reproceso de un legajo (diseño 3.6, paso 1): el legajo sale del parámetro que indica
+            // Config_IncidenciaInterfaces.ParametroLegajo. Sin esa configuración o sin el valor, no es reproceso.
+            if (ctx.Parametros.TryGetValue(IncidenciaReglas.ReprocesoLegajo, out var marcaReproceso)
+                && string.Equals(marcaReproceso, "true", StringComparison.OrdinalIgnoreCase))
+            {
+                var cfgIncidencias = await _repo.GetIncidenciaInterfaceConfigAsync(iface.InterfaceID, ct);
+                if (!string.IsNullOrWhiteSpace(cfgIncidencias?.ParametroLegajo)
+                    && ctx.Parametros.TryGetValue(cfgIncidencias.ParametroLegajo, out var legajoParam)
+                    && !string.IsNullOrWhiteSpace(legajoParam))
+                {
+                    ctx.EsReprocesoLegajo = true;
+                    ctx.LegajoReproceso = legajoParam.Trim();
+                    ctx.TenantReproceso = ctx.Parametros.TryGetValue(IncidenciaReglas.TenantId, out var tenantParam)
+                        ? tenantParam.Trim()
+                        : string.Empty;
+                    _log.LogInformation(
+                        "[Orchestrator] {Nombre}: corrida de reproceso del legajo {Legajo} (tenant '{Tenant}').",
+                        iface.NombreInterface, ctx.LegajoReproceso, ctx.TenantReproceso);
+                }
+            }
+
             // Modo de ejecución a nivel de lote: si el disparo manual pidió simulación (dryRun),
             // se graba 'SIMULACIÓN' en el lote. Queda como rastro persistente y visible AUNQUE
             // el transform no produzca payloads (caso en que ninguna fila quedaría SIMULADO).
@@ -203,6 +227,24 @@ public class Orchestrator
 
                 _log.LogInformation("[Orchestrator] Paso {Orden}: {Tipo}",
                     step.OrdenPaso, step.TipoPasoRaw);
+
+                // Contexto de incidencias del paso (diseño 3.1): orden y tipo del paso en curso.
+                ctx.PasoOrden = step.OrdenPaso;
+                ctx.PasoNombre = step.TipoPasoRaw;
+
+                // Reproceso (diseño 3.6, pasos 2 y 4): solo se ejecutan los pasos de ese tenant o sin tenant,
+                // y no se sincronizan tenants (escribe datos de todo el sistema). No se registra fila de paso.
+                if (ctx.EsReprocesoLegajo && !IncidenciaReglas.EjecutaEnReproceso(step.TenantId, ctx.TenantReproceso ?? string.Empty))
+                {
+                    _log.LogInformation("[Orchestrator] Reproceso: paso {Orden} omitido (tenant {Tenant} distinto del reproceso).",
+                        step.OrdenPaso, step.TenantId);
+                    continue;
+                }
+                if (ctx.EsReprocesoLegajo && step.TipoPaso == TipoPaso.SyncTenants)
+                {
+                    _log.LogInformation("[Orchestrator] Reproceso: paso {Orden} SYNC_TENANTS omitido.", step.OrdenPaso);
+                    continue;
+                }
 
                 var dependencia = ctx.MotivoDependencia(step.RequiereReconciliacionID);
                 if (dependencia is not null)
@@ -293,6 +335,15 @@ public class Orchestrator
             // lotes. ctx es local a esta corrida, pero los limpiamos igual al cerrar.
             ctx.Parametros = new Dictionary<string, string>();
 
+            // Causas de ingesta que ningún transform consumió: una fila por causa (diseño 3.8).
+            // Se escriben en cualquier corrida. El legajo de la fila es el del reproceso, o vacío.
+            if (_incidencias is not null && ctx.CausasIngesta.Count > 0)
+            {
+                var legajoCausas = ctx.EsReprocesoLegajo ? ctx.LegajoReproceso ?? string.Empty : string.Empty;
+                await _incidencias.EscribirCausasSinConsumirAsync(
+                    ctx, ctx.TenantReproceso, legajoCausas, CancellationToken.None);
+            }
+
             // ── 4. Detener el heartbeat, cerrar lote y reprogramar ────────────
             latidoCts.Cancel();
             try { await latido; } catch (OperationCanceledException) { /* apagado normal */ }
@@ -315,7 +366,7 @@ public class Orchestrator
             // en el staging del lote (normalizado por tipo), no el reloj. Si el lote no trajo
             // filas parseables, el MAX es null y NO se avanza (la próxima corrida re-queryea la
             // misma ventana; la ingestión es idempotente por el hash de Staging_RecordState).
-            if (estadoFinal == "COMPLETADO" && ctx.EndpointsConCheckpoint.Count > 0)
+            if (estadoFinal == "COMPLETADO" && ctx.EndpointsConCheckpoint.Count > 0 && !ctx.EsReprocesoLegajo)
             {
                 foreach (var (epID, (columna, tipo)) in ctx.EndpointsConCheckpoint)
                 {
@@ -389,12 +440,17 @@ public class Orchestrator
         }
 
         var result = await _pagination.IngestAsync(
-            ctx, step.EndpointID_Inbound.Value, step.TenantId, step.ModoIncremental,
+            ctx, step.EndpointID_Inbound.Value, step.TenantId,
+            ctx.EsReprocesoLegajo ? false : step.ModoIncremental,
             step.BodyTemplate, pasoBase: step.OrdenPaso * 10,
             tenantHeaderNombre: step.TenantHeaderNombre, ct: ct);
         ctx.TotalRegistros += result.TotalRegistros;
         ctx.Auditoria = ctx.Auditoria.Sumar(result.Auditoria); // desglose acumulado del lote
         ctx.PaginasConError += result.PaginasError;
+
+        // Regla H1 (diseño 3.1): la ingesta cuenta como paso completado solo si la captura terminó sin errores.
+        if (result.CapturaCompleta && !result.TieneErrores)
+            ctx.PasosCompletadosOk.Add(step.OrdenPaso);
 
         if (result.TieneErrores)
         {
@@ -460,6 +516,10 @@ public class Orchestrator
             // por el propio catch, que re-finalizaba el paso sin detalle y borraba el
             // DetalleError recién escrito. El paso quedaba ERROR "mudo" en /logs/{lote}.
             if (!result.Exitoso) fallo = result;
+
+            // Regla H1 (diseño 3.1): el transform cuenta como paso evaluado si no falló ni se omitió.
+            if (result.Exitoso && !result.Omitido)
+                ctx.PasosCompletadosOk.Add(step.OrdenPaso);
         }
         catch (AltaIdPendienteException ex) when (ctx.EsSimulacion)
         {
@@ -502,7 +562,8 @@ public class Orchestrator
         {
             var (enCola, enviados, falloResumen) = await _outbound.DispatchAsync(
                 ctx, step.EndpointID_Outbound.Value, step.TenantId, ct, stepID,
-                tenantHeaderNombre: step.TenantHeaderNombre);
+                tenantHeaderNombre: step.TenantHeaderNombre,
+                soloLoteID: ctx.EsReprocesoLegajo ? ctx.LoteID : null);
 
             // Payloads sin entregar (REINTENTO/ERROR): el lote NO está "completo" del todo; se
             // marca para elevar el estado final a CON_ERRORES (no COMPLETADO en verde).
