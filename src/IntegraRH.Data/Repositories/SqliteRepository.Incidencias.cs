@@ -363,4 +363,68 @@ public partial class SqliteRepository
         await conn.OpenAsync(ct);
         await InsertarEventoIncidenciaAsync(conn, null, incidenciaID, evento, null, detalle, usuario, ct);
     }
+
+    public async Task<ResultadoAccion> ResolverIncidenciaAsync(long incidenciaID, string tipoResolucion, string? nota, string? usuario, CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        await conn.OpenAsync(ct);
+        using var tx = conn.BeginTransaction();
+
+        var inc = await conn.QueryFirstOrDefaultAsync<Incidencia>(new CommandDefinition(
+            "SELECT * FROM Log_Incidencias WHERE IncidenciaID = @IncidenciaID",
+            new { IncidenciaID = incidenciaID }, tx, cancellationToken: ct));
+        if (inc is null)
+            return new ResultadoAccion(false, "La incidencia no existe.");
+        if (inc.Estado != "ABIERTA")
+            return new ResultadoAccion(false, "La incidencia ya no está abierta.");
+
+        // El tipo debe estar en la matriz del motivo de esta fila, activo en ambas tablas.
+        var tipo = await conn.QueryFirstOrDefaultAsync<IncidenciaTipoResolucion>(new CommandDefinition(
+            @"SELECT t.Codigo, t.Descripcion, t.EstadoResultante, t.EsManual, t.RequiereNota, t.DisparaReproceso, t.EsActivo
+                FROM Config_IncidenciaTiposResolucion t
+                JOIN Config_IncidenciaMotivoTiposResolucion m ON m.TipoCodigo = t.Codigo
+               WHERE m.MotivoCodigo = @MotivoCodigo AND t.Codigo = @Tipo AND m.EsActivo = 1 AND t.EsActivo = 1",
+            new { MotivoCodigo = inc.MotivoCodigo, Tipo = tipoResolucion }, tx, cancellationToken: ct));
+        if (tipo is null)
+            throw new IncidenciaConfiguracionException(
+                $"El tipo de resolución {tipoResolucion} no está permitido para el motivo {inc.MotivoCodigo}.");
+        if (tipo.EstadoResultante != "RESUELTA" && tipo.EstadoResultante != "DESCARTADA")
+            throw new IncidenciaConfiguracionException(
+                $"El tipo de resolución {tipoResolucion} define un estado no resoluble: {tipo.EstadoResultante}.");
+
+        if (tipo.RequiereNota && string.IsNullOrWhiteSpace(nota))
+            return new ResultadoAccion(false, "Esta resolución requiere una nota.");
+
+        var filas = await conn.ExecuteAsync(new CommandDefinition(
+            @"UPDATE Log_Incidencias
+                 SET Estado = @Estado, TipoResolucion = @Tipo, NotaResolucion = @Nota,
+                     ResueltoPor = @Usuario, FechaResolucion = datetime('now')
+               WHERE IncidenciaID = @IncidenciaID AND Estado = 'ABIERTA'",
+            new
+            {
+                Estado = tipo.EstadoResultante,
+                Tipo = tipo.Codigo,
+                Nota = nota,
+                Usuario = usuario,
+                IncidenciaID = incidenciaID
+            }, tx, cancellationToken: ct));
+        if (filas != 1)
+            return new ResultadoAccion(false, "La incidencia ya no está abierta.");
+
+        await InsertarEventoIncidenciaAsync(conn, tx, incidenciaID, tipo.EstadoResultante, null, nota, usuario, ct);
+        tx.Commit();
+        return new ResultadoAccion(true, null);
+    }
+
+    public async Task<IReadOnlyList<string>> GetClavesCatalogoVigentesAsync(int endpointIDDestino, string tenantId, CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        await conn.OpenAsync(ct);
+        var filas = await conn.QueryAsync<string>(new CommandDefinition(
+            @"SELECT DISTINCT ClaveNegocio FROM Staging_Catalogo
+               WHERE EndpointID = @EndpointID AND TenantId = @TenantId AND EsVigente = 1
+               ORDER BY ClaveNegocio",
+            new { EndpointID = endpointIDDestino, TenantId = tenantId }, cancellationToken: ct));
+        return filas.ToList();
+    }
 }

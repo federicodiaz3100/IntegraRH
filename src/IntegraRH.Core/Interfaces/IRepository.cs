@@ -664,6 +664,17 @@ public interface IRepository
 
     Task RegistrarEventoIncidenciaAsync(long incidenciaID, string evento, string? detalle, string? usuario, CancellationToken ct = default);
 
+    /// <summary>
+    /// Marca una incidencia ABIERTA con un tipo de resolución de su motivo (matriz de Config_IncidenciaMotivoTiposResolucion).
+    /// El estado resultante sale de Config_IncidenciaTiposResolucion.EstadoResultante. No solicita reproceso (fase 2).
+    /// Devuelve Denegado si la incidencia ya no está ABIERTA o si el tipo exige nota y no hay. Lanza
+    /// IncidenciaConfiguracionException si el tipo no está en la matriz del motivo.
+    /// </summary>
+    Task<ResultadoAccion> ResolverIncidenciaAsync(long incidenciaID, string tipoResolucion, string? nota, string? usuario, CancellationToken ct = default);
+
+    /// <summary>Claves de negocio vigentes (EsVigente=1) del catálogo destino para el tenant. Lectura de Staging_Catalogo.</summary>
+    Task<IReadOnlyList<string>> GetClavesCatalogoVigentesAsync(int endpointIDDestino, string tenantId, CancellationToken ct = default);
+
     // ── CRUD TransformMappings (Bloque B) ──────────────────────────────────────
 
     Task SaveTransformMappingsAsync(int interfaceID, List<TransformMapping> mappings, CancellationToken ct = default);
