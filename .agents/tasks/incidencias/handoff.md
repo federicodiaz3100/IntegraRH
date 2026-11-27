@@ -26,8 +26,8 @@ Fase 1 del módulo de incidencias en curso en `feature/incidencias-v2`. El run `
 | `8f8fbae` | E3: modo reproceso de legajo en el orquestador | 679 |
 | `f02b06b` | E4: registro de bloqueos en armado y reconciliación (incluye `IncidenciasArmadoTests.cs`, cambio de `CampoDestino` en `AusenciasF3Tests.cs` y ajuste de subcadenas de texto en pruebas de reconciliación) | 684 |
 
-| (pendiente de commit) | E5: reproceso con filtro por legajo y tenant en izquierda (solo reproceso), registros T13, T14, T15a y T15b | 684 |
-| (pendiente de commit) | E6: `CapturaCompleta` en `PaginationEngine`, registro de `COLECCION_VACIA` en `TemplateResolver`, códigos de motivo en `InterfaceVariableResolver`. Se ajustaron dos asserts existentes en `DynamicCollectTests.cs` a `ThrowsAny<InvalidOperationException>` (líneas 402 y 468) | 686 (pasan todas) |
+| `53a6d14` | E5 y E6 en un solo commit: E5 reproceso con filtro por legajo y tenant en izquierda (solo reproceso), registros T13, T14, T15a y T15b | 686 |
+| `53a6d14` | E6: `CapturaCompleta` en `PaginationEngine`, registro de `COLECCION_VACIA` en `TemplateResolver`, códigos de motivo en `InterfaceVariableResolver`. Se ajustaron dos asserts existentes en `DynamicCollectTests.cs` a `ThrowsAny<InvalidOperationException>` (líneas 402 y 468) | 686 (pasan todas) |
 
 Pendientes de E5 y E6 (fase 1): `IncidenciasReconcileTests.cs` (E5) queda sin escribir por decisión del usuario. Prueba de `@oreq` y pruebas de `CapturaCompleta` y causa diferida pasan a E7.
 
