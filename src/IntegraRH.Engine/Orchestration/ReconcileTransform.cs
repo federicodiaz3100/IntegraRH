@@ -43,11 +43,34 @@ public class ReconcileTransform : ITransformStep
 
     private readonly IRepository _repo;
     private readonly ILogger<ReconcileTransform> _log;
+    private readonly IncidenciaRegistrador? _incidencias;
 
-    public ReconcileTransform(IRepository repo, ILogger<ReconcileTransform> log)
+    public ReconcileTransform(IRepository repo, ILogger<ReconcileTransform> log, IncidenciaRegistrador? incidencias = null)
     {
         _repo = repo;
         _log  = log;
+        _incidencias = incidencias;
+    }
+
+    /// <summary>Registra cada bloqueo de la entidad como incidencia (T12, diseño 2.1). Nunca lanza.</summary>
+    private async Task RegistrarBloqueosAsync(
+        IntegrationContext ctx, IList<StagingRow> grupo, IEnumerable<EntidadJsonBuilder.IncidenciaMapping> bloqueos,
+        int endpointDestino, int reconciliacionID, CancellationToken ct)
+    {
+        if (_incidencias is null) return;
+        try
+        {
+            var cfg = await _repo.GetIncidenciaInterfaceConfigAsync(ctx.InterfaceID, ct);
+            var legajo = IncidenciaRegistrador.LegajoDe(grupo, cfg?.CampoLegajo);
+            foreach (var bloqueo in bloqueos)
+                await _incidencias.RegistrarMapeoAsync(ctx, ctx.TenantPaso, legajo, bloqueo,
+                    reconciliacionID, endpointDestino, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _log.LogWarning(ex, "[Reconcile] Lote {Lote}: no se pudieron registrar las incidencias de una entidad bloqueada.",
+                ctx.LoteID);
+        }
     }
 
     public async Task<StepResult> ExecuteAsync(
@@ -271,6 +294,10 @@ public class ReconcileTransform : ITransformStep
                             var jsonResuelto = construida.Entidad.ToJsonString();
                             string? pathVariables = null;
                             var faltantes = construida.Incidencias.Select(i => i.ToString()).ToList();
+                            var incidenciasEntidad = construida.Incidencias.ToList();
+                            // Informativas (T24, T25): se registran sin bloquear el envío.
+                            await RegistrarBloqueosAsync(ctx, grupo, construida.Informativas, destinoAccion,
+                                rec.ReconciliacionID, ct);
                             if (faltantes.Count == 0)
                             {
                                 try
@@ -293,12 +320,16 @@ public class ReconcileTransform : ITransformStep
                                     faltantes.Add(ex.Message);
                                 }
                             }
-                            faltantes.AddRange(EntidadJsonBuilder.ValidarObligatorios(
-                                System.Text.Json.Nodes.JsonNode.Parse(jsonResuelto), mappingsDestino));
+                            var obligatorios = EntidadJsonBuilder.ValidarObligatorios(
+                                System.Text.Json.Nodes.JsonNode.Parse(jsonResuelto), mappingsDestino, construida.Incidencias);
+                            incidenciasEntidad.AddRange(obligatorios);
+                            faltantes.AddRange(obligatorios.Select(o => o.ToString()));
                             if (faltantes.Count > 0)
                             {
                                 bloqueadas++;
                                 ctx.HuboErroresValidacion = true;
+                                await RegistrarBloqueosAsync(ctx, grupo, incidenciasEntidad, destinoAccion,
+                                    rec.ReconciliacionID, ct);
                                 camposFaltantes.UnionWith(faltantes);
                                 accionResuelta = "BLOQUEADA";
                                 destino = destinoAccion;

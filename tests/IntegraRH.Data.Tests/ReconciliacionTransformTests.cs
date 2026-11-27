@@ -1297,7 +1297,7 @@ CREATE TABLE Log_ReconciliacionDetalle (DetalleID INTEGER PRIMARY KEY AUTOINCREM
             Assert.Single(LeerPayloads(path));
             var bloqueado = Assert.Single(await repo.GetReconciliacionDetalleAsync(1), d => d.Accion == "BLOQUEADA");
             Assert.Equal(derechaVacia ? "C6" : "C1", bloqueado.Codigo);
-            Assert.Contains("documents[].number", bloqueado.Motivo);
+            Assert.Contains("number: OBLIGATORIO_VACIO", bloqueado.Motivo);
         }
         finally { TestDb.CleanupDb(path); }
     }

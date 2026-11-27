@@ -45,7 +45,7 @@ public sealed class AusenciasF3Tests
     {
         var r = EntidadJsonBuilder.ConstruirValidada(new[] { Mapping() }, Grupo(origen), Crosswalk(vigente));
         var incidencia = Assert.Single(r.Incidencias);
-        Assert.Equal("idNationality", incidencia.Campo); Assert.Equal("nationality", incidencia.Dominio);
+        Assert.Equal("idNationality", incidencia.CampoDestino); Assert.Equal("nationality", incidencia.Dominio);
         Assert.DoesNotContain("ZZZ", incidencia.ToString());
     }
 
@@ -125,7 +125,7 @@ public sealed class AusenciasF3Tests
         var ctx = F3TestDb.Contexto(true);
         var r = await new StagingToJsonTransform(db.Repo, NullLogger<StagingToJsonTransform>.Instance).ExecuteAsync(ctx, 84);
         Assert.True(r.Exitoso, r.DetalleError); Assert.Equal(1, r.BloqueosValidacion); Assert.Equal(1, r.RegistrosSalida);
-        Assert.True(ctx.HuboErroresValidacion); Assert.Contains("nationality", r.DetalleError);
+        Assert.True(ctx.HuboErroresValidacion); Assert.Contains("idNationality: SIN_EQUIVALENCIA", r.DetalleError);
         var payload = Assert.Single(await db.Repo.GetLotePayloadsAsync(101));
         var json = JsonNode.Parse(payload.PayloadJSON)!; var entidad = lote ? json[0]! : json;
         Assert.Equal("1", entidad["id"]!.GetValue<string>()); Assert.Equal(1, entidad["idNationality"]!.GetValue<int>());

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using IntegraRH.Core.Interfaces;
 
@@ -25,6 +26,10 @@ namespace IntegraRH.Engine.Orchestration;
 ///     mandarlos incompletos (p. ej. Visma: documents[] con documentIdentifier vacío →
 ///     400 DocumentIdentifierIsRequired; sin el bloque, el alta del familiar es válida).
 ///     El guardián se declara en una mapping del mismo arreglo y aplica a todas.
+///
+/// Incidencias (diseño 3.2): cada campo que no puede procesarse devuelve un
+/// <see cref="IncidenciaMapping"/> con su motivo normalizado. Los consumidores (transforms)
+/// los registran. El valor enviado no cambia salvo en los casos que bloquean la entidad.
 /// </summary>
 public static class EntidadJsonBuilder
 {
@@ -39,13 +44,30 @@ public static class EntidadJsonBuilder
         return resultado.Entidad;
     }
 
-    public sealed record IncidenciaMapping(string Campo, string? Dominio, string Motivo)
+    /// <summary>
+    /// Bloqueo de un campo de la entidad (diseño 3.2). CampoDestino es el nombre del campo en el registro
+    /// destino; Dominio y CampoLogico salen de la mapping; ValorCrudo es el dato de origen.
+    /// </summary>
+    public sealed record IncidenciaMapping(
+        string CampoDestino, string? Dominio, string? CampoLogico, string ValorCrudo, string MotivoCodigo, string Detalle)
     {
-        public override string ToString() => $"{Campo}: {Motivo}" + (Dominio is null ? "" : $" (dominio {Dominio})");
+        /// <summary>Texto legible "campo: motivo". Lo usan los logs y los mensajes de bloqueo.</summary>
+        public override string ToString() => $"{CampoDestino}: {MotivoCodigo}";
     }
 
-    public sealed record ResultadoEntidad(JsonObject Entidad, List<IncidenciaMapping> Incidencias);
-    private sealed record ResultadoCampo(JsonNode? Nodo, bool Omitir = false, IncidenciaMapping? Incidencia = null);
+    /// <summary>
+    /// Resultado del armado. <see cref="Incidencias"/> bloquean la entidad. <see cref="Informativas"/> se
+    /// registran pero no bloquean: el valor enviado no cambia (diseño 3.2, T24 y T25, decisiones D4 y D5).
+    /// </summary>
+    public sealed record ResultadoEntidad(
+        JsonObject Entidad, List<IncidenciaMapping> Incidencias, List<IncidenciaMapping> Informativas);
+
+    /// <summary>Campo armado. Bloquea indica si su incidencia bloquea la entidad.</summary>
+    private sealed record ResultadoCampo(
+        JsonNode? Nodo, bool Omitir = false, IncidenciaMapping? Incidencia = null, bool Bloquea = false);
+
+    /// <summary>Nodo armado. Bloquea indica si su incidencia bloquea la entidad (por defecto, no bloquea).</summary>
+    private sealed record ResultadoNodo(JsonNode? Nodo, IncidenciaMapping? Incidencia = null, bool Bloquea = false);
 
     /// <summary>Construcción con incidencias por entidad, sin convertir datos inválidos en fallo global.</summary>
     public static ResultadoEntidad ConstruirValidada(
@@ -54,6 +76,7 @@ public static class EntidadJsonBuilder
         var ordenadas = mappings.OrderBy(m => m.Orden).ToList();
         foreach (var mapping in ordenadas) mapping.ValidarPoliticas();
         var incidencias = new List<IncidenciaMapping>();
+        var informativas = new List<IncidenciaMapping>();
         var evaluadas = new Dictionary<TransformMapping, ResultadoCampo>();
         ResultadoCampo Evaluar(TransformMapping m)
         {
@@ -82,7 +105,8 @@ public static class EntidadJsonBuilder
             // Sin mapping para el guardián no hay nada que evaluar: se emite (comportamiento
             // histórico) para no vaciar un bloque por un nombre mal escrito en la config.
             var resultadoGuardian = declarante is null ? null : Evaluar(declarante);
-            emiteArreglo[rutaArreglo] = resultadoGuardian is null || resultadoGuardian.Incidencia is not null
+            emiteArreglo[rutaArreglo] = resultadoGuardian is null
+                || (resultadoGuardian.Incidencia is not null && resultadoGuardian.Bloquea)
                 || (!resultadoGuardian.Omitir && !EsVacio(resultadoGuardian.Nodo));
         }
 
@@ -95,16 +119,17 @@ public static class EntidadJsonBuilder
                 continue; // arreglo opcional sin dato: no se emite ninguno de sus campos
 
             var campo = Evaluar(m);
-            if (campo.Incidencia is not null) incidencias.Add(campo.Incidencia);
+            if (campo.Incidencia is not null)
+                (campo.Bloquea ? incidencias : informativas).Add(campo.Incidencia);
             if (!campo.Omitir) AsignarEnRuta(raiz, ruta, m.CampoDestino, campo.Nodo);
         }
-        return new ResultadoEntidad(raiz, incidencias);
+        return new ResultadoEntidad(raiz, incidencias, informativas);
     }
 
     private static ResultadoCampo ConstruirCampo(TransformMapping m, string? fuente, CrosswalkResolver? crosswalk)
     {
         if (m.TratamientoVacio == "LEGACY" && !m.ExigirEquivalencia)
-            return new(ConstruirNodo(m, fuente, crosswalk));
+            return Desde(ConstruirNodo(m, fuente, crosswalk));
         var raw = m.ValorConstante ?? fuente;
         var transformacion = m.Transformacion?.Trim() ?? "";
         string? dominio = null;
@@ -119,7 +144,7 @@ public static class EntidadJsonBuilder
                 return new(long.TryParse(traducido, NumberStyles.Integer, CultureInfo.InvariantCulture, out var numero)
                     ? JsonValue.Create(numero) : JsonValue.Create(traducido));
             if (!string.IsNullOrWhiteSpace(raw) && m.ExigirEquivalencia)
-                return new(null, Incidencia: new(m.CampoDestino, dominio, "equivalencia ausente o inactiva"));
+                return new(null, Incidencia: Incidencia(m, dominio, "SIN_EQUIVALENCIA", raw, "equivalencia ausente o inactiva"), Bloquea: true);
         }
         if (string.IsNullOrWhiteSpace(raw))
         {
@@ -127,24 +152,40 @@ public static class EntidadJsonBuilder
             {
                 case "OMITIR": return new(null, Omitir: true);
                 case "NULL": return new(null);
-                case "BLOQUEAR": return new(null, Incidencia: new(m.CampoDestino, dominio, "dato de origen ausente"));
+                case "BLOQUEAR":
+                    return new(null, Incidencia: Incidencia(m, dominio, "VALOR_ORIGEN_VACIO", string.Empty, "dato de origen ausente"), Bloquea: true);
             }
         }
-        return new(ConstruirNodo(m, fuente, crosswalk));
+        return Desde(ConstruirNodo(m, fuente, crosswalk));
     }
 
+    private static ResultadoCampo Desde(ResultadoNodo nodo) =>
+        new(nodo.Nodo, Incidencia: nodo.Incidencia, Bloquea: nodo.Bloquea);
+
     /// <summary>Valida presencia sobre el JSON final, sin volver a transformar sus valores.</summary>
-    public static List<string> ValidarObligatorios(JsonNode? entidad, IEnumerable<TransformMapping> mappings)
+    /// <param name="yaReportados">
+    /// Incidencias que el armado ya registró para esta entidad. Un campo obligatorio cuya causa ya está
+    /// reportada (por ejemplo, un xlate sin equivalencia) no genera una segunda fila (diseño R5-6).
+    /// </param>
+    public static List<IncidenciaMapping> ValidarObligatorios(
+        JsonNode? entidad, IEnumerable<TransformMapping> mappings, IEnumerable<IncidenciaMapping>? yaReportados = null)
     {
-        var errores = new List<string>();
+        var reportados = (yaReportados ?? Enumerable.Empty<IncidenciaMapping>())
+            .Select(i => i.CampoDestino)
+            .ToHashSet(StringComparer.Ordinal);
+        var errores = new List<IncidenciaMapping>();
         foreach (var m in mappings.Where(m => m.EsObligatorio))
         {
             var (ruta, _, _) = PartirRuta(m.RutaDestino);
             var completa = string.IsNullOrWhiteSpace(ruta) ? m.CampoDestino : ruta + "." + m.CampoDestino;
             var segmentos = completa.Split('.', StringSplitOptions.RemoveEmptyEntries);
-            if (!TieneValor(entidad, segmentos, 0)) errores.Add(completa);
+            if (TieneValor(entidad, segmentos, 0)) continue;
+            if (reportados.Contains(m.CampoDestino)) continue;
+            errores.Add(new IncidenciaMapping(
+                m.CampoDestino, DominioDe(m), CampoLogicoDe(m), string.Empty,
+                "OBLIGATORIO_VACIO", $"campo obligatorio vacío: {completa}"));
         }
-        return errores.Distinct().ToList();
+        return errores.DistinctBy(e => e.Detalle).ToList();
     }
 
     private static bool TieneValor(JsonNode? nodo, string[] segmentos, int posicion)
@@ -215,9 +256,10 @@ public static class EntidadJsonBuilder
 
     /// <summary>
     /// Resuelve el nodo JSON de una mapping: constante > valor de origen, y aplica el
-    /// tipo/transformación declarada en Transformacion.
+    /// tipo/transformación declarada en Transformacion. Devuelve también la incidencia cuando el
+    /// valor no se puede convertir (el valor enviado no cambia).
     /// </summary>
-    private static JsonNode? ConstruirNodo(
+    private static ResultadoNodo ConstruirNodo(
         TransformMapping m, string? valorFuente, CrosswalkResolver? crosswalk)
     {
         var raw   = m.ValorConstante ?? valorFuente;
@@ -226,41 +268,46 @@ public static class EntidadJsonBuilder
         switch (tok)
         {
             case "bool":
-                return raw is null ? null : JsonValue.Create(EsVerdad(raw));
+                return new(raw is null ? null : JsonValue.Create(EsVerdad(raw)));
 
             case "int":
-                if (string.IsNullOrWhiteSpace(raw)) return null;
+                if (string.IsNullOrWhiteSpace(raw)) return new(null);
                 return long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var l)
-                    ? JsonValue.Create(l)
-                    : JsonValue.Create(raw); // no parseable: no romper, dejar como string
+                    ? new(JsonValue.Create(l))
+                    // No parseable: no romper, dejar como string, e informar (D5).
+                    : new(JsonValue.Create(raw), Incidencia(m, null, "VALOR_INVALIDO", raw, "entero no convertible: se envía el valor sin cambio"));
 
             case "number":
-                if (string.IsNullOrWhiteSpace(raw)) return null;
+                if (string.IsNullOrWhiteSpace(raw)) return new(null);
                 return double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var d)
-                    ? JsonValue.Create(d)
-                    : JsonValue.Create(raw);
+                    ? new(JsonValue.Create(d))
+                    : new(JsonValue.Create(raw), Incidencia(m, null, "VALOR_INVALIDO", raw, "número no convertible: se envía el valor sin cambio"));
 
             case "json":
                 // crudo: permite un objeto/array literal en ValorConstante.
-                try { return raw is null ? null : JsonNode.Parse(raw); }
-                catch { return null; }
+                if (raw is null) return new(null);
+                try { return new(JsonNode.Parse(raw)); }
+                catch (JsonException)
+                {
+                    return new(null, Incidencia(m, null, "VALOR_INVALIDO", raw, "JSON inválido"));
+                }
 
             case var t when t.StartsWith("map:", StringComparison.Ordinal):
                 // value-lookup: 'map:M=1,F=2' → traduce raw al literal del par coincidente.
                 // Se toma del Transformacion original (no del tok en minúsculas) para conservar
                 // el casing de los valores destino; la clave de origen se compara case-insensitive.
-                return AplicarMapa(raw, (m.Transformacion ?? string.Empty).Trim().Substring(4));
+                return AplicarMapa(raw, (m.Transformacion ?? string.Empty).Trim().Substring(4), m);
 
             case var t when t.StartsWith("xlate:", StringComparison.Ordinal):
                 // crosswalk de traducción: 'xlate:<dominio>:<campoLogico>' → traduce raw contra el
-                // crosswalk del tenant (pre-resuelto en CrosswalkResolver, que centra los map: hoy
-                // duplicados). Se toma del Transformacion original por el casing del dominio/campo.
+                // crosswalk del tenant (pre-resuelto en CrosswalkResolver). Se toma del Transformacion
+                // original por el casing del dominio/campo.
                 return AplicarXlate(raw, (m.Transformacion ?? string.Empty).Trim().Substring(6), crosswalk);
 
             default:
                 // 'sfdate_mdyyyy_iso' | 'trim' | 'upper' | 'digits' | 'digits_dash' | vacío (tal cual) → string.
                 var s = Normalizacion.AplicarTransformacion(raw, tok.Length == 0 ? null : tok);
-                return s is null ? null : JsonValue.Create(s);
+                return new(s is null ? null : JsonValue.Create(s));
         }
     }
 
@@ -307,12 +354,13 @@ public static class EntidadJsonBuilder
     /// Value-lookup declarativo para 'map:K1=V1,K2=V2'. Compara el valor de origen (trim,
     /// case-insensitive) contra cada clave; si el destino es entero lo emite como number JSON
     /// (Visma mediator espera enum numérico), si no como string. Sin coincidencia deja el valor
-    /// crudo para no romper ni perder datos (el 400 del destino delata el valor no mapeado).
+    /// crudo y registra SIN_EQUIVALENCIA (decisión D4: el mapa no pasa por el crosswalk, así que la
+    /// fila no ofrece "crear equivalencia").
     /// Un origen nulo se trata como clave vacía, de modo que un par con clave vacía ('...,=V')
-    /// actúa de default para valores ausentes/vacíos (p. ej. maritalStatus sin dato → SIN DATOS).
-    /// Si el spec no declara clave vacía, el nulo sigue devolviendo null (comportamiento histórico).
+    /// actúa de default para valores ausentes/vacíos. Si el spec no declara clave vacía, el nulo
+    /// sigue devolviendo null sin incidencia (comportamiento histórico).
     /// </summary>
-    private static JsonNode? AplicarMapa(string? raw, string spec)
+    private static ResultadoNodo AplicarMapa(string? raw, string spec, TransformMapping m)
     {
         var clave = raw?.Trim() ?? string.Empty;
         foreach (var par in spec.Split(',', StringSplitOptions.RemoveEmptyEntries))
@@ -322,23 +370,26 @@ public static class EntidadJsonBuilder
                 string.Equals(kv[0].Trim(), clave, StringComparison.OrdinalIgnoreCase))
             {
                 var val = kv[1].Trim();
-                return long.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n)
+                return new(long.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n)
                     ? JsonValue.Create(n)
-                    : JsonValue.Create(val);
+                    : JsonValue.Create(val));
             }
         }
-        return raw is null ? null : JsonValue.Create(raw);
+        if (raw is null) return new(null);
+        var incidencia = string.IsNullOrWhiteSpace(raw)
+            ? null
+            : Incidencia(m, null, "SIN_EQUIVALENCIA", raw, "valor sin coincidencia en el mapa map: revisar la configuración del mapping");
+        return new(JsonValue.Create(raw), incidencia);
     }
 
     /// <summary>
     /// Value-lookup contra el crosswalk para 'xlate:&lt;dominio&gt;:&lt;campoLogico&gt;'. Traduce el valor
     /// de origen al <c>ValorDestino</c> de la fila del crosswalk del tenant (ver <see cref="CrosswalkResolver"/>).
-    /// Sin coincidencia —o sin resolver cargado— deja el valor crudo, igual que <see cref="AplicarMapa"/>.
-    /// Si el destino es entero lo emite como number JSON (Visma mediator espera enum numérico: idType,
-    /// idCountry, idMaritalStatus), si no como string. Un origen nulo se trata como clave vacía, de modo
-    /// que la fila con <c>CodigoOrigen=''</c> actúa de default para valores ausentes/vacíos.
+    /// Sin coincidencia —o sin resolver cargado— deja el valor crudo y NO registra incidencia: la
+    /// política la decide la mapping (ExigirEquivalencia=0, decisión A6). Si el destino es entero lo emite
+    /// como number JSON, si no como string. Un origen nulo se trata como clave vacía.
     /// </summary>
-    private static JsonNode? AplicarXlate(string? raw, string spec, CrosswalkResolver? crosswalk)
+    private static ResultadoNodo AplicarXlate(string? raw, string spec, CrosswalkResolver? crosswalk)
     {
         // spec = '<dominio>:<campoLogico>'; Split con límite 2 deja el campoLogico intacto tras el primer ':'.
         var partes      = spec.Split(':', 2);
@@ -346,11 +397,42 @@ public static class EntidadJsonBuilder
         var campoLogico = partes.Length > 1 ? partes[1].Trim() : string.Empty;
 
         var traducido = crosswalk?.Resolver(dominio, campoLogico, raw);
-        if (traducido is null) return raw is null ? null : JsonValue.Create(raw);
-        var efectivo = traducido;
-        return long.TryParse(efectivo, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n)
+        if (traducido is null) return new(raw is null ? null : JsonValue.Create(raw));
+        return new(long.TryParse(traducido, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n)
             ? JsonValue.Create(n)
-            : JsonValue.Create(efectivo);
+            : JsonValue.Create(traducido));
+    }
+
+    /// <summary>Construye una incidencia de la mapping. Dominio y CampoLogico salen de la mapping (diseño 3.2).</summary>
+    private static IncidenciaMapping Incidencia(
+        TransformMapping m, string? dominio, string motivoCodigo, string valorCrudo, string detalle) =>
+        new(m.CampoDestino, dominio ?? DominioDe(m), CampoLogicoDe(m), valorCrudo, motivoCodigo, detalle);
+
+    /// <summary>
+    /// Dominio de la incidencia: el de la traducción xlate si la hay; si no, el primer segmento de
+    /// RutaDestino sin el sufijo de arreglo; y si la ruta está vacía, CampoDestino (diseño 3.2).
+    /// </summary>
+    private static string DominioDe(TransformMapping m)
+    {
+        var t = (m.Transformacion ?? string.Empty).Trim();
+        if (t.StartsWith("xlate:", StringComparison.OrdinalIgnoreCase))
+        {
+            var partes = t[6..].Split(':');
+            if (partes.Length > 0 && !string.IsNullOrWhiteSpace(partes[0])) return partes[0].Trim();
+        }
+        var (ruta, _, _) = PartirRuta(m.RutaDestino);
+        var primero = (ruta ?? string.Empty).Split('.', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(primero)) return primero.Replace("[]", string.Empty).Trim();
+        return m.CampoDestino;
+    }
+
+    /// <summary>Campo lógico de la traducción xlate ('xlate:dominio:campoLogico' → campoLogico). Null si no hay xlate.</summary>
+    private static string? CampoLogicoDe(TransformMapping m)
+    {
+        var t = (m.Transformacion ?? string.Empty).Trim();
+        if (!t.StartsWith("xlate:", StringComparison.OrdinalIgnoreCase)) return null;
+        var partes = t[6..].Split(':');
+        return partes.Length > 1 && !string.IsNullOrWhiteSpace(partes[1]) ? partes[1].Trim() : null;
     }
 
     private static bool EsVerdad(string? valor) =>

@@ -118,6 +118,36 @@ public sealed class IncidenciaRegistrador(IRepository repo, ILogger<IncidenciaRe
         }
     }
 
+    /// <summary>
+    /// Legajo de un grupo de staging: el valor de <paramref name="campoLegajo"/> (con Trim) en la primera fila.
+    /// Devuelve cadena vacía si no hay campo de legajo configurado, si el grupo está vacío o si la fila no lo tiene.
+    /// </summary>
+    public static string LegajoDe(IList<StagingRow> grupo, string? campoLegajo)
+    {
+        if (string.IsNullOrEmpty(campoLegajo) || grupo.Count == 0) return string.Empty;
+        return grupo[0].Campos.TryGetValue(campoLegajo, out var valor) ? valor?.Trim() ?? string.Empty : string.Empty;
+    }
+
+    /// <summary>Registra un bloqueo de campo del armado de entidad (diseño 3.2, T12 y T17).</summary>
+    public Task<long?> RegistrarMapeoAsync(
+        IntegrationContext ctx, string? tenantId, string legajo,
+        EntidadJsonBuilder.IncidenciaMapping mapeo, int? reconciliacionID, int? endpointDestino, CancellationToken ct) =>
+        RegistrarAsync(ctx, tenantId, legajo, new IncidenciaBloqueo(
+            Dominio: mapeo.Dominio ?? mapeo.CampoDestino,
+            DominioID: null,
+            CampoDestino: mapeo.CampoDestino,
+            CampoLogico: mapeo.CampoLogico,
+            ValorCrudo: mapeo.ValorCrudo,
+            MotivoCodigo: mapeo.MotivoCodigo,
+            Detalle: mapeo.Detalle,
+            Origen: "TRANSFORM",
+            PasoOrden: ctx.PasoOrden,
+            PasoNombre: ctx.PasoNombre,
+            ReconciliacionID: reconciliacionID,
+            EndpointID_Destino: endpointDestino,
+            CausaDetalle: null,
+            CausaPasoOrden: null), ct);
+
     /// <summary>Trunca ValorCrudo a LargoMaximoValorCrudo caracteres, con "…" al final, y lo avisa en el log.</summary>
     private string Truncar(string valor, IntegrationContext ctx)
     {

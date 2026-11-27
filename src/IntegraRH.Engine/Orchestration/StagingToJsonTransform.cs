@@ -44,11 +44,33 @@ public class StagingToJsonTransform : ITransformStep
 
     private readonly IRepository _repo;
     private readonly ILogger<StagingToJsonTransform> _log;
+    private readonly IncidenciaRegistrador? _incidencias;
 
-    public StagingToJsonTransform(IRepository repo, ILogger<StagingToJsonTransform> log)
+    public StagingToJsonTransform(IRepository repo, ILogger<StagingToJsonTransform> log, IncidenciaRegistrador? incidencias = null)
     {
         _repo = repo;
         _log = log;
+        _incidencias = incidencias;
+    }
+
+    /// <summary>Registra cada bloqueo de la entidad como incidencia (T17, diseño 2.1). Nunca lanza.</summary>
+    private async Task RegistrarBloqueosAsync(
+        IntegrationContext ctx, IList<StagingRow> grupo, IEnumerable<EntidadJsonBuilder.IncidenciaMapping> bloqueos,
+        int? endpointDestino, CancellationToken ct)
+    {
+        if (_incidencias is null) return;
+        try
+        {
+            var cfg = await _repo.GetIncidenciaInterfaceConfigAsync(ctx.InterfaceID, ct);
+            var legajo = IncidenciaRegistrador.LegajoDe(grupo, cfg?.CampoLegajo);
+            foreach (var bloqueo in bloqueos)
+                await _incidencias.RegistrarMapeoAsync(ctx, ctx.TenantPaso, legajo, bloqueo, null, endpointDestino, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _log.LogWarning(ex, "[Transform] Lote {Lote}: no se pudieron registrar las incidencias de una entidad bloqueada.",
+                ctx.LoteID);
+        }
     }
 
     public async Task<StepResult> ExecuteAsync(
@@ -176,12 +198,17 @@ public class StagingToJsonTransform : ITransformStep
 
                 var construida = EntidadJsonBuilder.ConstruirValidada(mappings, filasGrupo, crosswalk);
                 var raiz = construida.Entidad;
-                var errores = construida.Incidencias.Select(i => i.ToString()).ToList();
-                errores.AddRange(EntidadJsonBuilder.ValidarObligatorios(raiz, mappings));
+                // Informativas (T24, T25): se registran sin bloquear el envío.
+                await RegistrarBloqueosAsync(ctx, filasGrupo, construida.Informativas, endpointIdDestino, ct);
+                var incidenciasEntidad = construida.Incidencias.ToList();
+                var obligatorios = EntidadJsonBuilder.ValidarObligatorios(raiz, mappings, construida.Incidencias);
+                incidenciasEntidad.AddRange(obligatorios);
+                var errores = incidenciasEntidad.Select(i => i.ToString()).ToList();
                 if (errores.Count > 0)
                 {
                     bloqueadas++;
                     ctx.HuboErroresValidacion = true;
+                    await RegistrarBloqueosAsync(ctx, filasGrupo, incidenciasEntidad, endpointIdDestino, ct);
                     faltantes.UnionWith(errores);
                     _log.LogWarning("[Transform] Lote {Lote}: entidad bloqueada: {Motivos}",
                         ctx.LoteID, string.Join("; ", errores));
