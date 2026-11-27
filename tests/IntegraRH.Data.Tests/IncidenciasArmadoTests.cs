@@ -1,3 +1,5 @@
+using System.Reflection;
+using IntegraRH.Core.Exceptions;
 using IntegraRH.Core.Interfaces;
 using IntegraRH.Core.Models;
 using IntegraRH.Engine.Orchestration;
@@ -107,5 +109,42 @@ public sealed class IncidenciasArmadoTests
         Assert.Null(inc.CampoLogico);
         Assert.Equal("gender: SIN_EQUIVALENCIA", inc.ToString());
         Assert.Equal("X", resultado.Entidad["gender"]!.ToString());
+    }
+
+    // ── Collect sin valores (I3, diseño 3.9) ─────────────────────────────────
+
+    /// <summary>Repositorio de prueba cuyo staging de collect siempre devuelve cero valores.</summary>
+    public class RepoStagingVacio : DispatchProxy
+    {
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            if (method is not null && method.Name == nameof(IRepository.GetStagingFieldValuesAsync))
+            {
+                var tipo = method.ReturnType.GetGenericArguments()[0];
+                return typeof(Task).GetMethod(nameof(Task.FromResult))!
+                    .MakeGenericMethod(tipo)
+                    .Invoke(null, new object?[] { new List<string>() })!;
+            }
+            throw new InvalidOperationException("Método no soportado por el repositorio de prueba: " + method?.Name);
+        }
+    }
+
+    [Fact]
+    public async Task CollectSinValores_SinDirectiva_LanzaColeccionVacia()
+    {
+        var repo = DispatchProxy.Create<IRepository, RepoStagingVacio>();
+
+        await Assert.ThrowsAsync<ColeccionVaciaException>(() =>
+            TemplateResolver.ResolverCollectAsync("{{collect:16:employeeId}}", repo, default, null));
+    }
+
+    [Fact]
+    public async Task CollectSinValores_ConQuote_NoLanza()
+    {
+        var repo = DispatchProxy.Create<IRepository, RepoStagingVacio>();
+
+        var resultado = await TemplateResolver.ResolverCollectAsync("{{collect:30:personIdExternal@quote}}", repo, default, null);
+
+        Assert.DoesNotContain("{{collect", resultado);
     }
 }

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using IntegraRH.Core;
 using IntegraRH.Core.Enums;
 using IntegraRH.Core.Interfaces;
+using IntegraRH.Core.Exceptions;
 using IntegraRH.Core.Models;
 // Alias para evitar ambigüedad con System.Threading.ExecutionContext
 using IntegrationContext = IntegraRH.Core.Models.IntegrationContext;
@@ -30,14 +31,17 @@ public class PaginationEngine
     private readonly IHttpEngine _http;
     private readonly AuthProviderFactory _authFactory;
     private readonly ILogger<PaginationEngine> _log;
+    private readonly IncidenciaRegistrador? _incidencias;
 
     public PaginationEngine(
         IRepository repo,
         IExecutionLogger logger,
         IHttpEngine http,
         AuthProviderFactory authFactory,
-        ILogger<PaginationEngine> log)
+        ILogger<PaginationEngine> log,
+        IncidenciaRegistrador? incidencias = null)
     {
+        _incidencias = incidencias;
         _repo = repo;
         _logger = logger;
         _http = http;
@@ -168,7 +172,8 @@ public class PaginationEngine
         // en cold-start) para que el orquestador avance su watermark al MAX observado si el lote
         // cierra COMPLETADO. Se opera sobre el objeto endpoint recién cargado (no cacheado), así
         // que UrlBuilder lo ve.
-        if (endpoint.CheckpointHabilitado && !string.IsNullOrWhiteSpace(endpoint.CheckpointCampo))
+        // En reproceso de un legajo no se aplica el watermark (diseño 3.6, paso 5): la captura es completa.
+        if (endpoint.CheckpointHabilitado && !string.IsNullOrWhiteSpace(endpoint.CheckpointCampo) && !ctx.EsReprocesoLegajo)
         {
             // Resolver la columna de staging que contiene el campo-checkpoint (para medir el MAX).
             var mapping = endpoint.FieldMappings.FirstOrDefault(m =>
@@ -271,7 +276,24 @@ public class PaginationEngine
                 await _logger.FinalizarPasoAsync(stepID, esperado ? "OMITIDO" : "CON_ERRORES",
                     detalleError: ex.Message, bloqueosValidacion: esperado ? 0 : 1, ct: ct);
                 _log.LogWarning("[Ingest] '{Ep}' no ejecutado: {Motivo}", endpoint.NombreEndpoint, ex.Message);
+                // I1 (diseño 3.8): no se escribe fila aquí. La causa se guarda para que el transform que encuentre
+                // la fuente vacía la consuma, o para que se escriba como incidencia al cerrar el lote.
+                ctx.CausasIngesta[endpointID] = new CausaIngesta(
+                    ex.Nombre, ex.CodigoMotivo ?? (ex.Pendiente ? "DATO_PENDIENTE" : "VALOR_INVALIDO"),
+                    ctx.PasoOrden, ctx.PasoNombre, ex.Message, false);
                 capturaCompleta = false;
+                break;
+            }
+            catch (ColeccionVaciaException ex)
+            {
+                // I3 (diseño 3.9): el collect no tiene valores y la plantilla no usa @oreq ni @quote.
+                // Se registra COLECCION_VACIA con el legajo de la corrida y la página queda en ERROR.
+                result.PaginasError++;
+                capturaCompleta = false;
+                await _logger.FinalizarPaginaAsync(paginacionID, "ERROR", detalleError: ex.Message, ct: ct);
+                await _logger.FinalizarPasoAsync(stepID, "CON_ERRORES", detalleError: ex.Message, bloqueosValidacion: 1, ct: ct);
+                _log.LogWarning("[Ingest] '{Ep}': colección vacía en el collect: {Motivo}", endpoint.NombreEndpoint, ex.Message);
+                await RegistrarColeccionVaciaAsync(ctx, tenantId, endpoint.NombreEndpoint, ex.Message, ct);
                 break;
             }
             catch (AltaIdPendienteException ex) when (ctx.EsSimulacion)
@@ -559,7 +581,43 @@ public class PaginationEngine
             ctx.EndpointsLeidos.Add(endpointID);
 
         result.TotalPaginas = totalPaginas;
+        // Regla H1 (diseño 3.1): el orquestador usa este valor para decidir si el paso de ingesta cuenta como completado.
+        result.CapturaCompleta = capturaCompleta;
         return result;
+    }
+
+    /// <summary>Registra COLECCION_VACIA (I3, diseño 3.9). Nunca lanza: un fallo del registro no cambia la ingesta.</summary>
+    private async Task RegistrarColeccionVaciaAsync(
+        IntegrationContext ctx, string? tenantId, string nombreEndpoint, string detalle, CancellationToken ct)
+    {
+        if (_incidencias is null) return;
+        try
+        {
+            var cfg = await _repo.GetIncidenciaInterfaceConfigAsync(ctx.InterfaceID, ct);
+            var legajo = !string.IsNullOrWhiteSpace(cfg?.ParametroLegajo)
+                && ctx.Parametros.TryGetValue(cfg.ParametroLegajo, out var valor)
+                ? valor.Trim()
+                : string.Empty;
+            await _incidencias.RegistrarAsync(ctx, tenantId, legajo, new IncidenciaBloqueo(
+                Dominio: DominioIncidencia.VARIABLE.ToString(),
+                DominioID: null,
+                CampoDestino: nombreEndpoint,
+                CampoLogico: null,
+                ValorCrudo: detalle,
+                MotivoCodigo: "COLECCION_VACIA",
+                Detalle: detalle,
+                Origen: "INBOUND",
+                PasoOrden: ctx.PasoOrden,
+                PasoNombre: ctx.PasoNombre,
+                ReconciliacionID: null,
+                EndpointID_Destino: null,
+                CausaDetalle: null,
+                CausaPasoOrden: null), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _log.LogWarning(ex, "[Ingest] No se pudo registrar COLECCION_VACIA de '{Ep}'.", nombreEndpoint);
+        }
     }
 
     /// <summary>

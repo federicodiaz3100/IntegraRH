@@ -68,7 +68,7 @@ public sealed class InterfaceVariableResolver(IRepository repo, IntegrationConte
             throw new InvalidOperationException($"Variable '{nombre}': falta el parámetro '{variable.ParametroCorrelacion}'.");
         var valores = await repo.GetVariableSnapshotAsync(ctx.InterfaceID, ctx.LoteID, tenantId, variable, correlacion, ct);
         if (valores.Count > 1)
-            throw new VariableNoDisponibleException(nombre, "snapshot ambiguo: se exige una única fila.", false);
+            throw new VariableNoDisponibleException(nombre, "snapshot ambiguo: se exige una única fila.", false, "VARIABLE_AMBIGUA");
         var valor = valores.SingleOrDefault();
         if (string.IsNullOrWhiteSpace(valor) && variable.EndpointIDFallback is int fallback && !ctx.EsSimulacion)
         {
@@ -77,19 +77,19 @@ public sealed class InterfaceVariableResolver(IRepository repo, IntegrationConte
                 r.EndpointID == fallback && string.Equals(r.TenantId, tenantId ?? string.Empty, StringComparison.Ordinal) &&
                 LeerEscalar(r.PayloadJson, "$." + variable.CampoCorrelacionFallback) == correlacion).ToList();
             if (respuestas.Count > 1)
-                throw new VariableNoDisponibleException(nombre, "hay varias respuestas de alta para la misma correlación.", false);
+                throw new VariableNoDisponibleException(nombre, "hay varias respuestas de alta para la misma correlación.", false, "VARIABLE_AMBIGUA");
             if (respuestas.Count == 1)
                 valor = LeerEscalar(respuestas[0].RespuestaJson, variable.RutaRespuestaFallback!);
         }
         if (variable.TipoDato == "FECHA" && string.IsNullOrWhiteSpace(valor))
-            throw new VariableNoDisponibleException(nombre, "fecha vacía.", pendiente: false);
+            throw new VariableNoDisponibleException(nombre, "fecha vacía.", pendiente: false, codigoMotivo: "FECHA_VACIA");
         if (string.IsNullOrWhiteSpace(valor))
-            throw new VariableNoDisponibleException(nombre, "dato pendiente; requiere una consulta o un alta confirmada de esta corrida.");
+            throw new VariableNoDisponibleException(nombre, "dato pendiente; requiere una consulta o un alta confirmada de esta corrida.", codigoMotivo: "DATO_PENDIENTE");
         JsonNode nodo;
         if (variable.TipoDato == "INTEGER")
         {
             if (!long.TryParse(valor, NumberStyles.Integer, CultureInfo.InvariantCulture, out var numero))
-                throw new VariableNoDisponibleException(nombre, "el valor no es un entero válido.", false);
+                throw new VariableNoDisponibleException(nombre, "el valor no es un entero válido.", false, "VALOR_INVALIDO");
             valor = numero.ToString(CultureInfo.InvariantCulture);
             nodo = JsonValue.Create(numero)!;
         }
@@ -97,7 +97,7 @@ public sealed class InterfaceVariableResolver(IRepository repo, IntegrationConte
         {
             var normalizada = Normalizacion.AplicarTransformacion(valor, "fecha_dia");
             if (normalizada is null)
-                throw new VariableNoDisponibleException(nombre, "fecha no parseable.", pendiente: false);
+                throw new VariableNoDisponibleException(nombre, "fecha no parseable.", pendiente: false, codigoMotivo: "VALOR_INVALIDO");
             valor = normalizada;
             nodo = JsonValue.Create(valor)!;
         }

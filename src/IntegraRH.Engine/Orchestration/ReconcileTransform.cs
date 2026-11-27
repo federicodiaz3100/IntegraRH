@@ -55,7 +55,7 @@ public class ReconcileTransform : ITransformStep
     /// <summary>Registra cada bloqueo de la entidad como incidencia (T12, diseño 2.1). Nunca lanza.</summary>
     private async Task RegistrarBloqueosAsync(
         IntegrationContext ctx, IList<StagingRow> grupo, IEnumerable<EntidadJsonBuilder.IncidenciaMapping> bloqueos,
-        int endpointDestino, int reconciliacionID, CancellationToken ct)
+        int? endpointDestino, int? reconciliacionID, CancellationToken ct)
     {
         if (_incidencias is null) return;
         try
@@ -133,6 +133,23 @@ public class ReconcileTransform : ITransformStep
                 return StepResult.Ok(0);
             }
 
+            // Reproceso de un legajo (diseño 3.6, punto 4): solo las filas de ese legajo. Sin filas, el paso se omite.
+            string? campoLegajoRepro = null;
+            if (ctx.EsReprocesoLegajo)
+            {
+                var cfgRepro = await _repo.GetIncidenciaInterfaceConfigAsync(ctx.InterfaceID, ct);
+                campoLegajoRepro = cfgRepro?.CampoLegajo;
+                filas = filas.Where(f => string.Equals(
+                    IncidenciaRegistrador.LegajoDe(new List<StagingRow> { f }, campoLegajoRepro),
+                    ctx.LegajoReproceso, StringComparison.Ordinal)).ToList();
+                if (filas.Count == 0)
+                {
+                    _log.LogInformation("[Reconcile] Reproceso: el legajo {Legajo} no tiene filas en el lote; paso omitido.",
+                        ctx.LegajoReproceso);
+                    return new StepResult { Exitoso = true, Omitido = true };
+                }
+            }
+
             // ── Conjunto DERECHA: clave normalizada -> filas del destino que la aportan ──
             // CampoClave_Derecha puede ser compuesta ('name;lastName'); ClaveCompuestaDe
             // normaliza cada parte y las une con '||'.
@@ -152,9 +169,14 @@ public class ReconcileTransform : ITransformStep
             // cuando una interfaz alberga varias, una por entidad). Sin él, entra toda fila que
             // no sea la derecha (comportamiento histórico).
             var izqEndpoints = rec.IzquierdaEndpoints();
-            bool EnIzquierda(StagingRow f) => izqEndpoints.Count > 0
-                ? izqEndpoints.Contains(f.EndpointID)
-                : f.EndpointID != rec.EndpointID_Derecha;
+            // En reproceso se acota al tenant del paso. Las filas sin tenant siguen entrando (retrocompatible, R5-1).
+            bool EnIzquierda(StagingRow f) =>
+                (izqEndpoints.Count > 0
+                    ? izqEndpoints.Contains(f.EndpointID)
+                    : f.EndpointID != rec.EndpointID_Derecha)
+                && (!ctx.EsReprocesoLegajo
+                    || string.IsNullOrEmpty(f.TenantId)
+                    || string.Equals(f.TenantId, ctx.TenantPaso, StringComparison.OrdinalIgnoreCase));
 
             var grupos = new Dictionary<string, List<StagingRow>>();
             foreach (var f in filas.Where(EnIzquierda))
@@ -189,7 +211,10 @@ public class ReconcileTransform : ITransformStep
             // Un DERECHA sin claves útiles es ambiguo por construcción: destino realmente vacío
             // (tenant nuevo) o lectura que devolvió 200 con cero nodos. No se decide desde acá,
             // así que se exige una decisión explícita: una acción C6 configurada.
-            if (derecha.Count == 0 && grupos.Count > 0 && !acciones.ContainsKey("C6"))
+            // En reproceso de un legajo que no existe en el destino, la derecha vacía es esperable si el endpoint
+            // derecho se leyó completo (R5-3): la entidad se clasifica y se encola, en lugar de fallar el paso.
+            if (derecha.Count == 0 && grupos.Count > 0 && !acciones.ContainsKey("C6")
+                && !(ctx.EsReprocesoLegajo && ctx.EndpointsLeidos.Contains(rec.EndpointID_Derecha)))
             {
                 var msg =
                     $"[Reconcile] Lote {ctx.LoteID}: el lado derecho (endpoint {rec.EndpointID_Derecha}, " +
@@ -254,6 +279,12 @@ public class ReconcileTransform : ITransformStep
                 if (!acciones.TryGetValue(codigo, out var accion))
                 {
                     omisos++; // sin acción configurada para esta clase → no se entrega
+                    // T15a: la clase no tiene acción; se registra como incidencia SIN_ACCION_CONFIGURADA.
+                    await RegistrarBloqueosAsync(ctx, filasGrupo, new[]
+                    {
+                        new EntidadJsonBuilder.IncidenciaMapping(rec.Nombre, rec.Nombre, null, claveRaw ?? string.Empty,
+                            "SIN_ACCION_CONFIGURADA", "sin acción configurada para la clase " + codigo)
+                    }, null, rec.ReconciliacionID, ct);
                     accionResuelta = "OMITIDA";
                     motivo = "sin acción configurada para " + codigo;
                 }
@@ -267,6 +298,12 @@ public class ReconcileTransform : ITransformStep
                             omisos++;
                             accionResuelta = "OMITIDA";
                             motivo = "acción ENQUEUE sin EndpointID_Destino configurado";
+                            // T15b: ENQUEUE sin destino configurado; se registra como SIN_ACCION_CONFIGURADA.
+                            await RegistrarBloqueosAsync(ctx, filasGrupo, new[]
+                            {
+                                new EntidadJsonBuilder.IncidenciaMapping(rec.Nombre, rec.Nombre, null, claveRaw ?? string.Empty,
+                                    "SIN_ACCION_CONFIGURADA", "acción ENQUEUE sin EndpointID_Destino configurado")
+                            }, null, rec.ReconciliacionID, ct);
                         }
                         else
                         {
@@ -317,6 +354,13 @@ public class ReconcileTransform : ITransformStep
                                         motivo = ex.Message;
                                         break;
                                     }
+                                    // T13: la variable no disponible se registra con su código (diseño 3.9), en ambos modos.
+                                    var codigoVariable = ex.CodigoMotivo ?? (ex.Pendiente ? "DATO_PENDIENTE" : "VALOR_INVALIDO");
+                                    await RegistrarBloqueosAsync(ctx, grupo, new[]
+                                    {
+                                        new EntidadJsonBuilder.IncidenciaMapping(ex.Nombre, "VARIABLE", null, ex.Nombre,
+                                            codigoVariable, ex.Message)
+                                    }, destinoAccion, rec.ReconciliacionID, ct);
                                     faltantes.Add(ex.Message);
                                 }
                             }
@@ -349,6 +393,12 @@ public class ReconcileTransform : ITransformStep
                         break;
                     case "CUARENTENA":
                         cuarentena++;
+                        // T14: entidad en cuarentena. Si la clase es C7 (ambigua), el motivo es RECONCILIACION_AMBIGUA.
+                        await RegistrarBloqueosAsync(ctx, filasGrupo, new[]
+                        {
+                            new EntidadJsonBuilder.IncidenciaMapping(rec.Nombre, rec.Nombre, null, claveRaw ?? string.Empty,
+                                codigo == "C7" ? "RECONCILIACION_AMBIGUA" : "CUARENTENA", "clase " + codigo)
+                        }, accion.EndpointID_Destino, rec.ReconciliacionID, ct);
                         _log.LogInformation(
                             "[Reconcile] {Cod} clave='{K}' consolid='{C}' → CUARENTENA.",
                             codigo, claveNorm, claveConsol);
@@ -377,6 +427,10 @@ public class ReconcileTransform : ITransformStep
                     EndpointID_Destino = destino,
                     Motivo            = motivo,
                 });
+
+                // Reproceso (diseño 3.1): el legajo queda evaluado para el cierre de incidencias (F-1).
+                if (ctx.EsReprocesoLegajo)
+                    ctx.LegajosEvaluados.Add((ctx.PasoOrden, IncidenciaRegistrador.LegajoDe(filasGrupo, campoLegajoRepro)));
             }
 
             // C4 (derecha no vista en izquierda) es informativo con NOTOUCH por default.

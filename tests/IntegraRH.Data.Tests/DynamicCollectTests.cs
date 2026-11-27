@@ -400,7 +400,7 @@ public sealed class TemplateResolverTests : IDisposable
     {
         _db.Mapping(16, "$.id", "Value001", "employeeId");
 
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var ex = await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
             TemplateResolver.ResolverAsync("""{"i":"{{collect:16:employeeId}}"}""", Ep(), 1, _db.Repo));
 
         Assert.Contains("no encontró valores", ex.Message);
@@ -466,7 +466,7 @@ public sealed class TemplateResolverTests : IDisposable
         // RAW (cuerpos JSON) mantiene el throw: una lista vacía rompería el formato del cuerpo.
         _db.Mapping(16, "$.id", "Value001", "employeeId");
 
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var ex = await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
             TemplateResolver.ResolverCollectAsync("{{collect:16:employeeId}}", _db.Repo));
 
         Assert.Contains("no encontró valores", ex.Message);

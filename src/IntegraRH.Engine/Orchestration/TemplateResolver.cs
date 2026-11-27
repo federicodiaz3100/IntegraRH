@@ -204,7 +204,8 @@ public static class TemplateResolver
                             continue;
                         }
 
-                        throw new InvalidOperationException(
+                        // I3 (diseño 3.9): la colección vacía se distingue para registrar COLECCION_VACIA.
+                        throw new IntegraRH.Core.Exceptions.ColeccionVaciaException(
                             $"{{{{collect:{spec}}}}} no encontró valores (¿el endpoint {epIDDe(spec)} ya ejecutó su paso inbound en este lote?)");
                     }
 
@@ -224,6 +225,7 @@ public static class TemplateResolver
                         : string.Join(",", valores);
             }
             catch (Exception ex) when (ex is not AltaIdPendienteException
+                                       && ex is not IntegraRH.Core.Exceptions.ColeccionVaciaException
                                        && (ex is ArgumentException or InvalidOperationException))
             {
                 // AltaIdPendienteException se excluye a propósito: debe propagarse con su tipo
