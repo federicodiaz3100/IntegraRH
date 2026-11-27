@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
+using IntegraRH.Core.Enums;
 using IntegraRH.Core.Interfaces;
 using IntegraRH.Core.Models;
 // Alias para evitar ambigüedad con System.Threading.ExecutionContext
@@ -49,17 +50,20 @@ public class OutboundDispatcher
     private readonly IHttpEngine       _http;
     private readonly AuthProviderFactory _authFactory;
     private readonly ILogger<OutboundDispatcher> _log;
+    private readonly IncidenciaRegistrador? _incidencias;
 
     public OutboundDispatcher(
         IRepository repo,
         IHttpEngine http,
         AuthProviderFactory authFactory,
-        ILogger<OutboundDispatcher> log)
+        ILogger<OutboundDispatcher> log,
+        IncidenciaRegistrador? incidencias = null)
     {
         _repo        = repo;
         _http        = http;
         _authFactory = authFactory;
         _log         = log;
+        _incidencias = incidencias;
     }
 
     /// <summary>
@@ -70,15 +74,20 @@ public class OutboundDispatcher
     /// resumen para marcar el paso CON_ERRORES y hacerlo interpretable desde /logs/{lote}.
     /// Serializado por destino: ver <see cref="_porDestino"/>.
     /// </summary>
+    /// <param name="soloLoteID">
+    /// Si tiene valor, solo se drenan los payloads de ese lote (reproceso de legajo, diseño 3.6 paso 3).
+    /// Null mantiene el comportamiento de siempre: drena toda la cola del destino.
+    /// </param>
     public async Task<(int EnCola, int Enviados, string? FalloResumen)> DispatchAsync(
         IntegrationContext ctx, int endpointIDDestino, string? tenantId = null,
-        CancellationToken ct = default, long? stepID = null, string? tenantHeaderNombre = null)
+        CancellationToken ct = default, long? stepID = null, string? tenantHeaderNombre = null,
+        long? soloLoteID = null)
     {
         var slot = _porDestino.GetOrAdd(endpointIDDestino, _ => new SemaphoreSlim(1, 1));
         await slot.WaitAsync(ct);
         try
         {
-            return await DrenarAsync(ctx, endpointIDDestino, tenantId, tenantHeaderNombre, ct, stepID);
+            return await DrenarAsync(ctx, endpointIDDestino, tenantId, tenantHeaderNombre, ct, stepID, soloLoteID);
         }
         finally
         {
@@ -88,7 +97,7 @@ public class OutboundDispatcher
 
     private async Task<(int EnCola, int Enviados, string? FalloResumen)> DrenarAsync(
         IntegrationContext ctx, int endpointIDDestino, string? tenantId, string? tenantHeaderNombre,
-        CancellationToken ct, long? stepID)
+        CancellationToken ct, long? stepID, long? soloLoteID)
     {
         Task<long> IniciarAsync(OutboundPayload payload) => _repo.IniciarDespachoAsync(new OutboundDespacho
         {
@@ -198,7 +207,10 @@ public class OutboundDispatcher
                 nombreTenantHeader, declaracionesHeaders, headers, out tenantEfectivo);
         }
 
-        var pendientes = await _repo.GetPendingOutboundAsync(endpointIDDestino, ct);
+        var todosPendientes = await _repo.GetPendingOutboundAsync(endpointIDDestino, ct);
+        var pendientes = soloLoteID is long lote
+            ? todosPendientes.Where(p => p.LoteID == lote).ToList()
+            : todosPendientes;
         _log.LogInformation("[Outbound] {Count} payloads en cola para {Nombre}.",
             pendientes.Count, endpoint.NombreEndpoint);
 
@@ -268,6 +280,8 @@ public class OutboundDispatcher
 
                     await _repo.FinalizarDespachoAsync(despachoID, "FALLO", nuevoEstado,
                         response.StatusCode, null, detalle, ct);
+                    if (nuevoEstado == "ERROR")
+                        await RegistrarDestinoRechazadoAsync(ctx, tenantId, endpointIDDestino, payload, detalle ?? $"HTTP {response.StatusCode}");
 
                     _log.LogWarning(
                         "[Outbound] Payload {ID} → HTTP {Status}. Intento {Intento}/{Max}. Estado: {Estado}.",
@@ -323,6 +337,8 @@ public class OutboundDispatcher
                         "[Outbound] No se pudo actualizar el estado del payload {ID}.",
                         payload.OutboundID);
                 }
+                if (nuevoEstado == "ERROR")
+                    await RegistrarDestinoRechazadoAsync(ctx, tenantId, endpointIDDestino, payload, ex.Message);
             }
         }
 
@@ -330,6 +346,39 @@ public class OutboundDispatcher
             ? $"{fallos.Count} payload(s) no entregado(s): " + string.Join(" | ", fallos.Take(3))
             : null;
         return (pendientes.Count, enviados, falloResumen);
+    }
+
+    /// <summary>
+    /// Registra DESTINO_RECHAZADO (O1, diseño 2.5 y 3.2) cuando un payload pasa a ERROR (dead-letter).
+    /// El payload no tiene legajo, así que el registro va con Legajo vacío y sin reproceso.
+    /// Un fallo del registro no cambia el resultado del despacho.
+    /// </summary>
+    private async Task RegistrarDestinoRechazadoAsync(
+        IntegrationContext ctx, string? tenantId, int endpointIDDestino, OutboundPayload payload, string detalle)
+    {
+        if (_incidencias is null) return;
+        try
+        {
+            await _incidencias.RegistrarAsync(ctx, tenantId, string.Empty, new IncidenciaBloqueo(
+                Dominio: DominioIncidencia.OUTBOUND.ToString(),
+                DominioID: null,
+                CampoDestino: "OutboundID",
+                CampoLogico: null,
+                ValorCrudo: payload.OutboundID.ToString(),
+                MotivoCodigo: "DESTINO_RECHAZADO",
+                Detalle: Collapse(detalle),
+                Origen: "OUTBOUND",
+                PasoOrden: ctx.PasoOrden,
+                PasoNombre: ctx.PasoNombre,
+                ReconciliacionID: null,
+                EndpointID_Destino: endpointIDDestino,
+                CausaDetalle: null,
+                CausaPasoOrden: null), CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning(ex, "[Outbound] No se pudo registrar DESTINO_RECHAZADO del payload {ID}.", payload.OutboundID);
+        }
     }
 
     /// <summary>Colapsa saltos/múltiples espacios y recorta para un resumen de error legible en
