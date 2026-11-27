@@ -634,6 +634,36 @@ public interface IRepository
     /// </summary>
     Task<IReadOnlyList<string>> GetParametrosInterfazAsync(int interfaceID, CancellationToken ct = default);
 
+    // ── Incidencias (diseño 6) ────────────────────────────────────────────────
+
+    /// <summary>
+    /// Registra una incidencia de forma idempotente (diseño 3.3). Si ya hay una ABIERTA con la misma clave,
+    /// suma una ocurrencia cuando el lote es distinto, y no hace nada si es el mismo lote.
+    /// Devuelve el id y si la fila fue creada. Lanza IncidenciaConfiguracionException si el motivo no existe o está inactivo.
+    /// </summary>
+    Task<(long IncidenciaID, bool Creada)> RegistrarIncidenciaAsync(IncidenciaRegistro registro, CancellationToken ct = default);
+
+    Task<IReadOnlyList<IncidenciaMotivo>> GetIncidenciaMotivosAsync(CancellationToken ct = default);
+
+    Task<IReadOnlyList<IncidenciaTipoResolucion>> GetIncidenciaTiposResolucionAsync(CancellationToken ct = default);
+
+    /// <summary>Códigos de tipo de resolución activos que la matriz asigna al motivo.</summary>
+    Task<IReadOnlyList<string>> GetAccionesPermitidasAsync(string motivoCodigo, CancellationToken ct = default);
+
+    Task<IncidenciaInterfaceConfig?> GetIncidenciaInterfaceConfigAsync(int interfaceID, CancellationToken ct = default);
+
+    /// <summary>Listado con filtros parametrizados, ordenado y limitado a 500 filas.</summary>
+    Task<IReadOnlyList<Incidencia>> GetIncidenciasAsync(IncidenciaFiltro filtro, CancellationToken ct = default);
+
+    Task<Incidencia?> GetIncidenciaAsync(long incidenciaID, CancellationToken ct = default);
+
+    /// <summary>Incidencias de un legajo en todas sus interfaces, para un modo de ejecución.</summary>
+    Task<IReadOnlyList<Incidencia>> GetIncidenciasLegajoAsync(string tenantId, string legajo, string modoEjecucion, CancellationToken ct = default);
+
+    Task<IReadOnlyList<IncidenciaEvento>> GetIncidenciaEventosAsync(long incidenciaID, CancellationToken ct = default);
+
+    Task RegistrarEventoIncidenciaAsync(long incidenciaID, string evento, string? detalle, string? usuario, CancellationToken ct = default);
+
     // ── CRUD TransformMappings (Bloque B) ──────────────────────────────────────
 
     Task SaveTransformMappingsAsync(int interfaceID, List<TransformMapping> mappings, CancellationToken ct = default);
