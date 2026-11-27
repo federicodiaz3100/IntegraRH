@@ -115,6 +115,38 @@ public class IntegrationContext
     public bool EsSimulacion =>
         Parametros.TryGetValue("dryRun", out var v)
         && v.Equals("true", StringComparison.OrdinalIgnoreCase);
+
+    // ── Incidencias (diseño 3.1) ──────────────────────────────────────────────
+
+    /// <summary>Orden del paso en ejecución (Config_InterfaceSteps.OrdenPaso). Lo fija el orquestador antes de cada paso.</summary>
+    public int PasoOrden { get; set; }
+
+    /// <summary>Tipo del paso en ejecución (ConfigInterfaceStep.TipoPasoRaw), por ejemplo INBOUND_API.</summary>
+    public string PasoNombre { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Claves de incidencia que la corrida intentó registrar. Una clave entra antes de escribir, así un fallo
+    /// de escritura no cierra la incidencia por error en el reproceso.
+    /// </summary>
+    public HashSet<string> ClavesIncidenciaRegistradas { get; } = new();
+
+    /// <summary>Órdenes de paso evaluados sin error (regla H1, diseño 3.1).</summary>
+    public HashSet<int> PasosCompletadosOk { get; } = new();
+
+    /// <summary>Pares (paso, legajo) que el paso decidió para un legajo (F-1, diseño 3.1).</summary>
+    public HashSet<(int PasoOrden, string Legajo)> LegajosEvaluados { get; } = new();
+
+    /// <summary>Causas de ingesta por variable pendiente, por EndpointID (diseño 3.8).</summary>
+    public Dictionary<int, CausaIngesta> CausasIngesta { get; } = new();
+
+    /// <summary>True si la corrida es un reproceso de un solo legajo (ParametrosEjecucion reprocesoLegajo=true).</summary>
+    public bool EsReprocesoLegajo { get; set; }
+
+    /// <summary>Legajo del reproceso, con Trim() aplicado.</summary>
+    public string? LegajoReproceso { get; set; }
+
+    /// <summary>Tenant del reproceso. Vacío cuando la corrida no tiene tenant.</summary>
+    public string? TenantReproceso { get; set; }
 }
 
 /// <summary>
@@ -168,6 +200,12 @@ public class IngestResult
     /// <summary>Desglose de auditoría acumulado del ingest (recibidos/nuevos/modificados/sin-cambios).</summary>
     public StagingResult Auditoria { get; set; } = StagingResult.Vacio;
     public bool TieneErrores     => PaginasError > 0;
+
+    /// <summary>
+    /// True si la captura del endpoint terminó completa (ninguna variable omitió páginas). Lo usa el orquestador
+    /// para decidir si el paso de ingesta entra en PasosCompletadosOk (diseño 3.1, regla H1).
+    /// </summary>
+    public bool CapturaCompleta { get; set; } = false;
 }
 
 /// <summary>

@@ -8,11 +8,17 @@ using IntegraRH.Core.Models;
 namespace IntegraRH.Engine.Orchestration;
 
 /// <summary>Dato no disponible para esta operación; no equivale a configuración inválida.</summary>
-public sealed class VariableNoDisponibleException(string nombre, string motivo, bool pendiente = true)
+public sealed class VariableNoDisponibleException(string nombre, string motivo, bool pendiente = true, string? codigoMotivo = null)
     : Exception($"Variable '{nombre}': {motivo}")
 {
     public string Nombre { get; } = nombre;
     public bool Pendiente { get; } = pendiente;
+
+    /// <summary>
+    /// Código de MotivoIncidencia para el registro de incidencias (diseño 3.9). Null cuando el sitio
+    /// de lanzamiento aún no lo asigna; el capturador usa DATO_PENDIENTE o VALOR_INVALIDO según Pendiente.
+    /// </summary>
+    public string? CodigoMotivo { get; } = codigoMotivo;
 }
 
 /// <summary>Resolver por invocación: no comparte valores ni ausencias entre pasos o corridas.</summary>

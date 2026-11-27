@@ -63,6 +63,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<OutboundDispatcher>();
         services.AddSingleton<TenantSyncEngine>();
         services.AddSingleton<FieldMappingAutoConfigurator>();
+        services.AddSingleton<IncidenciaRegistrador>();
 
         // Transform genérico configurable (consolidación staging -> JSON por plantilla)
         services.AddSingleton<IntegraRH.Core.Interfaces.ITransformStep,

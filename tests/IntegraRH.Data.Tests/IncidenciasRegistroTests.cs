@@ -1,6 +1,7 @@
 using IntegraRH.Core.Exceptions;
 using IntegraRH.Core.Models;
 using IntegraRH.Data.Repositories;
+using IntegraRH.Engine.Orchestration;
 using Microsoft.Data.Sqlite;
 using Xunit;
 
@@ -168,5 +169,88 @@ public sealed class IncidenciasRegistroTests : IDisposable
 
         Assert.Contains("RESUELTA_MANUAL", acciones);
         Assert.Contains("DESCARTADA_MANUAL", acciones);
+    }
+
+    // ── Registrador del Engine (E1) ───────────────────────────────────────────
+
+    private static IntegrationContext Ctx(bool simulacion) => new()
+    {
+        InterfaceID = 20,
+        LoteID = 813,
+        Parametros = simulacion
+            ? new Dictionary<string, string> { ["dryRun"] = "true" }
+            : new Dictionary<string, string>()
+    };
+
+    private static IncidenciaBloqueo Bloqueo(string motivo = Motivo, string valor = "A") => new(
+        Dominio: "contrato",
+        DominioID: null,
+        CampoDestino: "contract",
+        CampoLogico: "contrato",
+        ValorCrudo: valor,
+        MotivoCodigo: motivo,
+        Detalle: "prueba",
+        Origen: "TRANSFORM",
+        PasoOrden: 3,
+        PasoNombre: "TRANSFORM_EstructurasVisma",
+        ReconciliacionID: null,
+        EndpointID_Destino: null,
+        CausaDetalle: null,
+        CausaPasoOrden: null);
+
+    [Fact]
+    public async Task Registrador_SimulacionYReal_EscribenElModoCorrecto()
+    {
+        var registrador = new IncidenciaRegistrador(_repo);
+
+        var idSim = await registrador.RegistrarAsync(Ctx(simulacion: true), "3710", "10000002", Bloqueo(), default);
+        var idReal = await registrador.RegistrarAsync(Ctx(simulacion: false), "3710", "10000002", Bloqueo(), default);
+
+        Assert.NotNull(idSim);
+        Assert.NotNull(idReal);
+        Assert.NotEqual(idSim, idReal);
+        Assert.Equal("SIMULACIÓN", (await _repo.GetIncidenciaAsync(idSim!.Value))!.ModoEjecucion);
+        Assert.Equal("REAL", (await _repo.GetIncidenciaAsync(idReal!.Value))!.ModoEjecucion);
+    }
+
+    [Fact]
+    public async Task Registrador_MotivoInexistente_DevuelveNull_YLaClaveQuedaEnElContexto()
+    {
+        var registrador = new IncidenciaRegistrador(_repo);
+        var ctx = Ctx(simulacion: true);
+
+        var id = await registrador.RegistrarAsync(ctx, "3710", "10000002", Bloqueo(motivo: "NO_EXISTE"), default);
+
+        Assert.Null(id);
+        Assert.Single(ctx.ClavesIncidenciaRegistradas);
+    }
+
+    [Fact]
+    public async Task Registrador_ValorCrudoLargo_SeTruncaA500ConPuntosSuspensivos()
+    {
+        var registrador = new IncidenciaRegistrador(_repo);
+        var largo = new string('x', 600);
+
+        var id = await registrador.RegistrarAsync(Ctx(simulacion: true), "3710", "10000002", Bloqueo(valor: largo), default);
+
+        var valor = (await _repo.GetIncidenciaAsync(id!.Value))!.ValorCrudo;
+        Assert.Equal(IncidenciaRegistrador.LargoMaximoValorCrudo, valor.Length);
+        Assert.EndsWith("…", valor);
+    }
+
+    [Fact]
+    public async Task Registrador_CausaSinConsumir_SeEscribeComoFilaDeVariable()
+    {
+        var registrador = new IncidenciaRegistrador(_repo);
+        var ctx = Ctx(simulacion: true);
+        ctx.CausasIngesta[58] = new CausaIngesta("pickContrato", "DATO_PENDIENTE", 26, "INBOUND_PAGE_0", "dato pendiente", false);
+
+        await registrador.EscribirCausasSinConsumirAsync(ctx, "3710", "10000002", default);
+
+        var filas = await _repo.GetIncidenciasAsync(new IncidenciaFiltro(20, null, null, null, null, null));
+        var fila = Assert.Single(filas);
+        Assert.Equal("VARIABLE", fila.Dominio);
+        Assert.Equal("pickContrato", fila.CampoDestino);
+        Assert.Equal("DATO_PENDIENTE", fila.MotivoCodigo);
     }
 }
