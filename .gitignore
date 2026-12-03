@@ -66,8 +66,10 @@ sandbox/*.err
 
 # ── Documentos generados (se regeneran del Markdown fuente) ───────────
 # Los .md en docs/ son la fuente versionable; los .docx/.pdf se derivan.
+# EXCEPCIÓN: docs/*.md SÍ se versiona (es la fuente). docs/*.docx derivados NO.
 *.docx
 *.pdf
+!docs/*.md
 
 # ── Artefactos de workflows del agente (diseño/plan/reviews internos) ──
 # Documentación de proceso generada por los agentes; no es parte del producto.

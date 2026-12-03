@@ -20,3 +20,27 @@ window.integrarhDownloadFile = function (fileName, base64Content, contentType) {
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
 };
+
+// Descarga un archivo desde bytes (array de Uint8Array o similar)
+// Uso: await JS.InvokeVoidAsync("downloadFile", bytes, filename, mimeType);
+window.downloadFile = function (bytes, filename, mimeType) {
+    const blob = new Blob([new Uint8Array(bytes)], { type: mimeType || "application/octet-stream" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename || 'download';
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+};
+
+// Copiar al portapapeles
+window.copyToClipboard = function (text) {
+    navigator.clipboard.writeText(text).then(function () {
+        console.log('Copied to clipboard');
+    }, function (err) {
+        console.error('Could not copy text: ', err);
+    });
+};

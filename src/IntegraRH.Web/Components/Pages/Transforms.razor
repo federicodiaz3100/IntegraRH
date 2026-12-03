@@ -1,6 +1,7 @@
 @page "/transforms"
 @using IntegraRH.Core.Interfaces
 @using IntegraRH.Core.Models
+@using IntegraRH.Web.Components
 @inject IRepository Repo
 
 <PageTitle>Transforms — IntegraRH</PageTitle>
@@ -22,186 +23,241 @@
                 }
             </select>
         </div>
-        @if (_ifaceSel > 0)
-        {
-            <button class="btn btn-sm btn-outline-primary" @onclick="Agregar"><i class="bi bi-plus me-1"></i>Agregar campo</button>
-            <button class="btn btn-sm btn-success" @onclick="Guardar"><i class="bi bi-save me-1"></i>Guardar mappings</button>
-        }
     </div>
 </div>
 
-@if (!string.IsNullOrEmpty(_msg)) { <div class="alert @_msgClass border-0 shadow-sm py-2 small">@_msg</div> }
-
 @if (_ifaceSel > 0)
 {
-    <p class="text-muted small">
-        <i class="bi bi-info-circle me-1"></i>Define el JSON de salida del paso CONSOLIDATE_TRANSFORM.
-        Marque como <strong>clave</strong> el/los campos por los que se consolidan los registros de distintos endpoints.
-        <strong>Obligatorio</strong> valida presencia tras transformar, antes de encolar; respeta la reconciliación y el destino del mapping.
-        <strong>Ruta destino</strong> permite anidar (ej. <code>person.name</code>).
-        <strong>Campo origen</strong> sugiere en un desplegable los campos mapeados del endpoint seleccionado
-        (escriba para filtrar; también acepta un nombre escrito a mano).
-    </p>
+    <!-- Main Tab Navigation -->
+    <ul class="nav nav-tabs mb-3" role="tablist">
+        <li class="nav-item" role="presentation">
+            <button class="nav-link @(_tabActiva == "inspector" ? "active" : "")" 
+                    @onclick="@(() => SelectTab(@"inspector"))" 
+                    type="button" role="tab">
+                <i class="bi bi-search me-2"></i>Inspector
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link @(_tabActiva == "configuracion" ? "active" : "")" 
+                    @onclick="@(() => SelectTab(@"configuracion"))" 
+                    type="button" role="tab">
+                <i class="bi bi-gear me-2"></i>Configuración
+            </button>
+        </li>
+    </ul>
 
-    <details class="mb-3">
-        <summary class="text-primary small fw-semibold" role="button">
-            <i class="bi bi-question-circle me-1"></i>¿Cómo funciona?
-        </summary>
-        <div class="small text-muted border-top pt-2 mt-2">
-            <p class="mb-2"><strong>Posición en el flujo:</strong>
-                Entrada (cada API → tabla de almacenamiento provisional con columnas Value001, Value002…) →
-                <strong>esta consolidación</strong> → Salida (API del cliente o archivo JSON con <code>file://</code>).
-                Cada fila de esta cuadrícula define <strong>un campo del JSON de salida</strong>: se genera un JSON
-                por entidad consolidada y se encola hacia la salida.</p>
-            <ul class="mb-2">
-                <li><strong>Campo destino:</strong> nombre de la propiedad en el JSON de salida.</li>
-                <li><strong>Endpoint origen:</strong> API de entrada de donde se toma el valor.</li>
-                <li><strong>Campo origen:</strong> nombre del campo ya mapeado en ese endpoint (la lista desplegable los sugiere).</li>
-                <li><strong>Clave consol.:</strong> campo(s) por los que se agrupan y fusionan los registros de distintos endpoints.</li>
-                <li><strong>Ruta destino:</strong> nivel de anidación opcional (ej. <code>person</code> → <code>{ "person": { … } }</code>).
-                    Un segmento terminado en <code>[]</code> crea un arreglo (ej. <code>documents[]</code>).</li>
-                <li><strong>Valor constante:</strong> valor literal para el campo de salida. Al completarlo, el endpoint
-                    y el campo origen se ignoran en esa fila (se usa para enums/flags que no vienen de la API de origen).</li>
-                <li><strong>Transformación:</strong> cómo se escribe el valor en el JSON. <code>bool</code>, <code>int</code>
-                    y <code>number</code> emiten el tipo JSON correspondiente (no texto); <code>json</code> inserta un
-                    sub-objeto; <code>sfdate_mdyyyy_iso</code> pasa una fecha de SuccessFactors
-                    (<code>/Date(…)</code> o <code>MM/DD/YYYY</code>) a <code>yyyy-MM-ddTHH:mm:ss</code>;
-                    <code>trim</code>, <code>upper</code> y <code>digits</code> limpian texto;
-                    <code>digits_dash</code> limpia un número de documento conservando los guiones
-                    (<code>23.445.567</code> → <code>23445567</code>, <code>20-07341220-0</code> queda igual);
-                    <code>map:CLAVE=VAL,CLAVE=VAL</code> traduce el valor de origen a otro literal
-                    (<code>map:DNI=1,cuil=10</code>), y sin coincidencia lo deja tal cual;
-                    <code>xlate:DOMINIO:campoLogico</code> (ej. <code>xlate:documentType:idType</code>) traduce contra
-                    el <strong>crosswalk por tenant</strong> (página Catálogos), centralizando los <code>map:</code>
-                    duplicados y referenciándolos al catálogo destino. LEGACY conserva el valor crudo sin coincidencia;
-                                        <strong>Exigir equivalencia</strong> bloquea la entidad si un código informado no tiene traducción vigente.</li>
-                                    <li><strong>Vacío:</strong> se busca primero una equivalencia explícita, incluso para la clave vacía.
-                                        Sin ella, OMITIR elimina la propiedad, NULL emite null y BLOQUEAR impide enviar la entidad.
-                                        Ninguna política evita validar un campo obligatorio; cero y false no son ausencia.</li>
-                <li><strong>Orden:</strong> orden de las propiedades dentro del JSON.</li>
-            </ul>
-            <p class="mb-1"><strong>Tres reglas clave:</strong></p>
-            <ol class="mb-0">
-                <li>Al menos una fila debe marcarse como <em>Clave de consolidación</em>; si no hay ninguna, el paso falla.</li>
-                <li>La agrupación se hace <em>por nombre de campo</em>, sin importar el endpoint: registros de APIs
-                    distintas con el mismo valor de clave se fusionan en un único JSON. Si los orígenes usan nombres
-                    diferentes, homogeneícelos en los asignaciones de campos (Field Mappings) de cada endpoint.</li>
-                <li>Por cada clave y endpoint se toma la <em>primera fila</em> del grupo (unión N:1, no un listado).
-                    Para generar un JSON por cada registro individual, la clave debe ser única por registro
-                    (por ejemplo, marcando dos campos como clave compuesta).</li>
-            </ol>
-        </div>
-    </details>
-
-    <div class="card border-0 shadow-sm">
-        <div class="card-body p-0">
-            <table class="table table-sm table-hover mb-0 align-middle">
-                <thead class="table-light">
-                    <tr><th>Orden</th><th>Campo destino</th><th>Endpoint origen</th><th>Campo origen</th><th class="text-center">Clave consol.</th><th>Obligatorio</th><th>Ámbito</th><th>Ruta destino</th><th>Valor constante</th><th>Transformación</th><th>Exigir equivalencia</th><th>Vacío</th><th></th></tr>
-                </thead>
-                <tbody>
-                    @foreach (var m in _mappings.OrderBy(m => m.Orden))
-                    {
-                        <tr>
-                            <td style="width:70px;"><input type="number" class="form-control form-control-sm" @bind="m.Orden" /></td>
-                            <td><input class="form-control form-control-sm" @bind="m.CampoDestino" placeholder="firstName" /></td>
-                            <td><select class="form-select form-select-sm" @bind="m.EndpointIDOrigen" @bind:after="() => AsegurarCamposAsync(m.EndpointIDOrigen)" style="min-width:180px;">
-                                <option value="0">—</option>
-                                @foreach (var e in _endpoints) { <option value="@e.EndpointID">@e.NombreEndpoint</option> }
-                            </select></td>
-                            <td><input class="form-control form-control-sm" @bind="m.NombreCampoOrigen" placeholder="name"
-                                       list="campos-ep-@m.EndpointIDOrigen" /></td>
-                            <td class="text-center"><input type="checkbox" class="form-check-input" @bind="m.EsClaveConsolidacion" /></td>
-                            <td class="text-center"><input type="checkbox" class="form-check-input" @bind="m.EsObligatorio" aria-label="Campo obligatorio" /></td>
-                            <td class="small text-muted">Rec: @(m.ReconciliacionID?.ToString() ?? "todas") · EP: @(m.EndpointID_Destino?.ToString() ?? "todos")</td>
-                            <td><input class="form-control form-control-sm" @bind="m.RutaDestino" placeholder="person (opcional)" /></td>
-                            <td><input class="form-control form-control-sm" @bind="m.ValorConstante" placeholder="constante (opcional)"
-                                       title="Valor literal que se escribe en el JSON de salida. Si se completa, el endpoint y el campo origen se ignoran para esta fila." /></td>
-                            <td style="min-width:150px;"><input class="form-control form-control-sm" @bind="m.Transformacion" placeholder="— (texto)"
-                                       list="tokens-transform"
-                                       title="Transformación aplicada al valor antes de escribirlo: bool, int, number, json, sfdate_mdyyyy_iso, trim, upper, digits, digits_dash, map:CLAVE=VAL, xlate:DOMINIO:campoLogico (crosswalk por tenant)." /></td>
-                            <td class="text-center"><input type="checkbox" class="form-check-input" @bind="m.ExigirEquivalencia" aria-label="Exigir equivalencia vigente" /></td>
-                            <td><select class="form-select form-select-sm" @bind="m.TratamientoVacio">
-                                @foreach (var politica in PoliticasVacio) { <option value="@politica">@politica</option> }
-                            </select></td>
-                            <td><button class="btn btn-sm btn-outline-danger" @onclick="() => _mappings.Remove(m)"><i class="bi bi-x"></i></button></td>
-                        </tr>
-                    }
-                    @if (!_mappings.Any())
-                    {
-                        <tr><td colspan="13" class="text-muted text-center p-3">Sin mapeos de transformación para esta interfaz.</td></tr>
-                    }
-                </tbody>
-            </table>
-        </div>
-    </div>
-
-    <section class="card border-0 shadow-sm my-3" aria-label="Variables de contexto">
-        <div class="card-body">
-            <h2 class="h5">Variables de contexto</h2>
-            <p class="small text-muted">Use <code>@("{{var:nombre}}")</code> en JSON y rutas inbound/outbound.
-                Los alias <code>@("{{idPerson}}")</code> y <code>@("{{idEmployee}}")</code> también requieren configuración.
-                Se consulta solo el snapshot de la corrida, interfaz, tenant y correlación actuales.
-                El fallback admite únicamente respuestas HTTP confirmadas de esta corrida; no se usan históricos ni simulaciones.</p>
-            <div class="d-flex gap-2 mb-2">
-                <button class="btn btn-sm btn-outline-primary" @onclick="AgregarVariable">Agregar variable</button>
-                <button class="btn btn-sm btn-success" @onclick="GuardarVariables">Guardar variables</button>
-            </div>
-            @if (_msgVariables is not null) { <div class="alert @_claseVariables py-2 small">@_msgVariables</div> }
-            @foreach (var v in _variables)
+    <!-- TAB 1: Inspector -->
+    @if (_tabActiva == "inspector")
+    {
+        <div class="tab-pane fade show active">
+            @if (_ifaceSel > 0)
             {
-                <div class="border rounded p-2 mb-2" @key="v">
-                    <div class="row g-2">
-                        <div class="col-md-3"><label class="form-label small">Nombre</label><input class="form-control form-control-sm" @bind="v.Nombre" placeholder="idPerson" /></div>
-                        <div class="col-md-3"><label class="form-label small">Endpoint origen</label>
-                            <select class="form-select form-select-sm" @bind="v.EndpointIDOrigen" @bind:after="() => AsegurarCamposAsync(v.EndpointIDOrigen)">
-                                <option value="0">Seleccionar</option>
-                                @foreach (var e in _endpoints.Where(e => e.TablaStagingDestino == "Staging_GenericData")) { <option value="@e.EndpointID">@e.NombreEndpoint</option> }
-                            </select>
-                        </div>
-                        <div class="col-md-2"><label class="form-label small">Campo origen</label><input class="form-control form-control-sm" @bind="v.CampoOrigen" list="campos-ep-@v.EndpointIDOrigen" /></div>
-                        <div class="col-md-2"><label class="form-label small">Campo filtro (=)</label><input class="form-control form-control-sm" @bind="v.CampoFiltro" list="campos-ep-@v.EndpointIDOrigen" /></div>
-                        <div class="col-md-2"><label class="form-label small">Parámetro correlación</label><input class="form-control form-control-sm" @bind="v.ParametroCorrelacion" placeholder="empleado" /></div>
-                        <div class="col-md-2"><label class="form-label small">Tipo</label><select class="form-select form-select-sm" @bind="v.TipoDato"><option>INTEGER</option><option>STRING</option></select></div>
-                        <div class="col-md-3"><label class="form-label small">Endpoint fallback (opcional)</label>
-                            <select class="form-select form-select-sm" @bind="v.EndpointIDFallback">
-                                <option value="">Sin fallback</option>
-                                @foreach (var e in _endpoints.Where(e => !e.SinApi && Uri.TryCreate(e.URL_Base, UriKind.Absolute, out var u) && u.Scheme is "http" or "https")) { <option value="@e.EndpointID">@e.NombreEndpoint</option> }
-                            </select>
-                        </div>
-                        <div class="col-md-3"><label class="form-label small">Campo correlación del payload</label><input class="form-control form-control-sm" @bind="v.CampoCorrelacionFallback" placeholder="fileNumber" /></div>
-                        <div class="col-md-2"><label class="form-label small">Ruta respuesta</label><input class="form-control form-control-sm" @bind="v.RutaRespuestaFallback" placeholder="$, $.data.id" /></div>
-                        <div class="col-md-2 d-flex align-items-end gap-2">
-                            <label class="small"><input type="checkbox" @bind="v.EsActivo" /> Activa</label>
-                            <button class="btn btn-sm btn-outline-danger" @onclick="() => _variables.Remove(v)">Quitar</button>
+                <TransformInspectorComponent InterfaceID="_ifaceSel" />
+            }
+            else
+            {
+                <div class="card border-0 shadow-sm text-center text-muted py-5">
+                    <i class="bi bi-arrow-up display-5 opacity-50 d-block mb-3"></i>
+                    <p class="small mb-0">Selecciona una interfaz arriba para activar el Inspector</p>
+                </div>
+            }
+        </div>
+    }
+
+    <!-- TAB 2: Configuración -->
+    @if (_tabActiva == "configuracion")
+    {
+        <div class="tab-pane fade show active">
+            @if (!string.IsNullOrEmpty(_msg)) 
+            { 
+                <div class="alert @_msgClass border-0 shadow-sm py-2 small mb-3">@_msg</div> 
+            }
+
+            <!-- Help Section (collapsible) -->
+            <details class="mb-3">
+                <summary class="text-primary small fw-semibold" role="button">
+                    <i class="bi bi-question-circle me-1"></i>¿Cómo funciona?
+                </summary>
+                <div class="small text-muted border-top pt-2 mt-2">
+                    <p class="mb-2"><strong>Posición en el flujo:</strong>
+                        Entrada (cada API → tabla de almacenamiento provisional con columnas Value001, Value002…) →
+                        <strong>esta consolidación</strong> → Salida (API del cliente o archivo JSON con <code>file://</code>).
+                        Cada fila de esta cuadrícula define <strong>un campo del JSON de salida</strong>: se genera un JSON
+                        por entidad consolidada y se encola hacia la salida.</p>
+                    <ul class="mb-2">
+                        <li><strong>Campo destino:</strong> nombre de la propiedad en el JSON de salida.</li>
+                        <li><strong>Endpoint origen:</strong> API de entrada de donde se toma el valor.</li>
+                        <li><strong>Campo origen:</strong> nombre del campo ya mapeado en ese endpoint (la lista desplegable los sugiere).</li>
+                        <li><strong>Clave consol.:</strong> campo(s) por los que se agrupan y fusionan los registros de distintos endpoints.</li>
+                        <li><strong>Ruta destino:</strong> nivel de anidación opcional (ej. <code>person</code> → <code>{ "person": { … } }</code>).
+                            Un segmento terminado en <code>[]</code> crea un arreglo (ej. <code>documents[]</code>).</li>
+                        <li><strong>Valor constante:</strong> valor literal para el campo de salida. Al completarlo, el endpoint
+                            y el campo origen se ignoran en esa fila (se usa para enums/flags que no vienen de la API de origen).</li>
+                        <li><strong>Transformación:</strong> cómo se escribe el valor en el JSON. <code>bool</code>, <code>int</code>
+                            y <code>number</code> emiten el tipo JSON correspondiente (no texto); <code>json</code> inserta un
+                            sub-objeto; <code>sfdate_mdyyyy_iso</code> pasa una fecha de SuccessFactors
+                            (<code>/Date(…)</code> o <code>MM/DD/YYYY</code>) a <code>yyyy-MM-ddTHH:mm:ss</code>;
+                            <code>trim</code>, <code>upper</code> y <code>digits</code> limpian texto;
+                            <code>digits_dash</code> limpia un número de documento conservando los guiones
+                            (<code>23.445.567</code> → <code>23445567</code>, <code>20-07341220-0</code> queda igual);
+                            <code>map:CLAVE=VAL,CLAVE=VAL</code> traduce el valor de origen a otro literal
+                            (<code>map:DNI=1,cuil=10</code>), y sin coincidencia lo deja tal cual;
+                            <code>xlate:DOMINIO:campoLogico</code> (ej. <code>xlate:documentType:idType</code>) traduce contra
+                            el <strong>crosswalk por tenant</strong> (página Catálogos), centralizando los <code>map:</code>
+                            duplicados y referenciándolos al catálogo destino. LEGACY conserva el valor crudo sin coincidencia;
+                            <strong>Exigir equivalencia</strong> bloquea la entidad si un código informado no tiene traducción vigente.</li>
+                        <li><strong>Vacío:</strong> se busca primero una equivalencia explícita, incluso para la clave vacía.
+                            Sin ella, OMITIR elimina la propiedad, NULL emite null y BLOQUEAR impide enviar la entidad.
+                            Ninguna política evita validar un campo obligatorio; cero y false no son ausencia.</li>
+                        <li><strong>Orden:</strong> orden de las propiedades dentro del JSON.</li>
+                    </ul>
+                    <p class="mb-1"><strong>Tres reglas clave:</strong></p>
+                    <ol class="mb-0">
+                        <li>Al menos una fila debe marcarse como <em>Clave de consolidación</em>; si no hay ninguna, el paso falla.</li>
+                        <li>La agrupación se hace <em>por nombre de campo</em>, sin importar el endpoint: registros de APIs
+                            distintas con el mismo valor de clave se fusionan en un único JSON. Si los orígenes usan nombres
+                            diferentes, homogeneícelos en los asignaciones de campos (Field Mappings) de cada endpoint.</li>
+                        <li>Por cada clave y endpoint se toma la <em>primera fila</em> del grupo (unión N:1, no un listado).
+                            Para generar un JSON por cada registro individual, la clave debe ser única por registro
+                            (por ejemplo, marcando dos campos como clave compuesta).</li>
+                    </ol>
+                </div>
+            </details>
+
+            <!-- Mappings Section -->
+            <div class="card border-0 shadow-sm mb-3">
+                <div class="card-header bg-light border-0">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <h5 class="mb-0">Transform Mappings</h5>
+                        <div class="gap-2 d-flex">
+                            <button class="btn btn-sm btn-outline-primary" @onclick="Agregar"><i class="bi bi-plus me-1"></i>Agregar campo</button>
+                            <button class="btn btn-sm btn-success" @onclick="Guardar"><i class="bi bi-save me-1"></i>Guardar</button>
                         </div>
                     </div>
                 </div>
+                <div class="card-body p-0" style="max-height:500px; overflow-y:auto;">
+                    <table class="table table-sm table-hover mb-0 align-middle">
+                        <thead class="table-light sticky-top">
+                            <tr><th>Orden</th><th>Campo destino</th><th>Endpoint origen</th><th>Campo origen</th><th class="text-center">Clave consol.</th><th>Obligatorio</th><th>Ámbito</th><th>Ruta destino</th><th>Valor constante</th><th>Transformación</th><th>Exigir equivalencia</th><th>Vacío</th><th></th></tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var m in _mappings.OrderBy(m => m.Orden))
+                            {
+                                <tr>
+                                    <td style="width:70px;"><input type="number" class="form-control form-control-sm" @bind="m.Orden" /></td>
+                                    <td><input class="form-control form-control-sm" @bind="m.CampoDestino" placeholder="firstName" /></td>
+                                    <td><select class="form-select form-select-sm" @bind="m.EndpointIDOrigen" @bind:after="() => AsegurarCamposAsync(m.EndpointIDOrigen)" style="min-width:180px;">
+                                        <option value="0">—</option>
+                                        @foreach (var e in _endpoints) { <option value="@e.EndpointID">@e.NombreEndpoint</option> }
+                                    </select></td>
+                                    <td><input class="form-control form-control-sm" @bind="m.NombreCampoOrigen" placeholder="name"
+                                               list="campos-ep-@m.EndpointIDOrigen" /></td>
+                                    <td class="text-center"><input type="checkbox" class="form-check-input" @bind="m.EsClaveConsolidacion" /></td>
+                                    <td class="text-center"><input type="checkbox" class="form-check-input" @bind="m.EsObligatorio" aria-label="Campo obligatorio" /></td>
+                                    <td class="small text-muted">Rec: @(m.ReconciliacionID?.ToString() ?? "todas") · EP: @(m.EndpointID_Destino?.ToString() ?? "todos")</td>
+                                    <td><input class="form-control form-control-sm" @bind="m.RutaDestino" placeholder="person (opcional)" /></td>
+                                    <td><input class="form-control form-control-sm" @bind="m.ValorConstante" placeholder="constante (opcional)"
+                                               title="Valor literal que se escribe en el JSON de salida. Si se completa, el endpoint y el campo origen se ignoran para esta fila." /></td>
+                                    <td style="min-width:150px;"><input class="form-control form-control-sm" @bind="m.Transformacion" placeholder="— (texto)"
+                                               list="tokens-transform"
+                                               title="Transformación aplicada al valor antes de escribirlo: bool, int, number, json, sfdate_mdyyyy_iso, trim, upper, digits, digits_dash, map:CLAVE=VAL, xlate:DOMINIO:campoLogico (crosswalk por tenant)." /></td>
+                                    <td class="text-center"><input type="checkbox" class="form-check-input" @bind="m.ExigirEquivalencia" aria-label="Exigir equivalencia vigente" /></td>
+                                    <td><select class="form-select form-select-sm" @bind="m.TratamientoVacio">
+                                        @foreach (var politica in PoliticasVacio) { <option value="@politica">@politica</option> }
+                                    </select></td>
+                                    <td><button class="btn btn-sm btn-outline-danger" @onclick="() => _mappings.Remove(m)"><i class="bi bi-x"></i></button></td>
+                                </tr>
+                            }
+                            @if (!_mappings.Any())
+                            {
+                                <tr><td colspan="13" class="text-muted text-center p-3">Sin mapeos de transformación para esta interfaz.</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Variables Section -->
+            <section class="card border-0 shadow-sm">
+                <div class="card-header bg-light border-0">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <h5 class="mb-0">Variables de contexto</h5>
+                        <div class="gap-2 d-flex">
+                            <button class="btn btn-sm btn-outline-primary" @onclick="AgregarVariable"><i class="bi bi-plus me-1"></i>Agregar</button>
+                            <button class="btn btn-sm btn-success" @onclick="GuardarVariables"><i class="bi bi-save me-1"></i>Guardar</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <p class="small text-muted mb-3">Use <code>@("{{var:nombre}}")</code> en JSON y rutas inbound/outbound.
+                        Los alias <code>@("{{idPerson}}")</code> y <code>@("{{idEmployee}}")</code> también requieren configuración.
+                        Se consulta solo el snapshot de la corrida, interfaz, tenant y correlación actuales.</p>
+                    @if (_msgVariables is not null) { <div class="alert @_claseVariables py-2 small mb-3">@_msgVariables</div> }
+                    @if (_variables.Any())
+                    {
+                        <div style="max-height:400px; overflow-y:auto;">
+                            @foreach (var v in _variables)
+                            {
+                                <div class="border rounded p-2 mb-2" @key="v">
+                                    <div class="row g-2">
+                                        <div class="col-md-3"><label class="form-label small">Nombre</label><input class="form-control form-control-sm" @bind="v.Nombre" placeholder="idPerson" /></div>
+                                        <div class="col-md-3"><label class="form-label small">Endpoint origen</label>
+                                            <select class="form-select form-select-sm" @bind="v.EndpointIDOrigen" @bind:after="() => AsegurarCamposAsync(v.EndpointIDOrigen)">
+                                                <option value="0">Seleccionar</option>
+                                                @foreach (var e in _endpoints.Where(e => e.TablaStagingDestino == "Staging_GenericData")) { <option value="@e.EndpointID">@e.NombreEndpoint</option> }
+                                            </select>
+                                        </div>
+                                        <div class="col-md-2"><label class="form-label small">Campo origen</label><input class="form-control form-control-sm" @bind="v.CampoOrigen" list="campos-ep-@v.EndpointIDOrigen" /></div>
+                                        <div class="col-md-2"><label class="form-label small">Campo filtro (=)</label><input class="form-control form-control-sm" @bind="v.CampoFiltro" list="campos-ep-@v.EndpointIDOrigen" /></div>
+                                        <div class="col-md-2"><label class="form-label small">Parámetro correlación</label><input class="form-control form-control-sm" @bind="v.ParametroCorrelacion" placeholder="empleado" /></div>
+                                        <div class="col-md-2"><label class="form-label small">Tipo</label><select class="form-select form-select-sm" @bind="v.TipoDato"><option>INTEGER</option><option>STRING</option></select></div>
+                                        <div class="col-md-3"><label class="form-label small">Endpoint fallback (opcional)</label>
+                                            <select class="form-select form-select-sm" @bind="v.EndpointIDFallback">
+                                                <option value="">Sin fallback</option>
+                                                @foreach (var e in _endpoints.Where(e => !e.SinApi && Uri.TryCreate(e.URL_Base, UriKind.Absolute, out var u) && u.Scheme is "http" or "https")) { <option value="@e.EndpointID">@e.NombreEndpoint</option> }
+                                            </select>
+                                        </div>
+                                        <div class="col-md-3"><label class="form-label small">Campo correlación del payload</label><input class="form-control form-control-sm" @bind="v.CampoCorrelacionFallback" placeholder="fileNumber" /></div>
+                                        <div class="col-md-2"><label class="form-label small">Ruta respuesta</label><input class="form-control form-control-sm" @bind="v.RutaRespuestaFallback" placeholder="$, $.data.id" /></div>
+                                        <div class="col-md-2 d-flex align-items-end gap-2">
+                                            <label class="small"><input type="checkbox" @bind="v.EsActivo" /> Activa</label>
+                                            <button class="btn btn-sm btn-outline-danger" @onclick="() => _variables.Remove(v)">Quitar</button>
+                                        </div>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <p class="small text-muted text-center py-3 mb-0">Sin variables configuradas.</p>
+                    }
+                                    <p class="small text-muted mt-2 mb-0">El guardado de variables es independiente del guardado de mappings.
+                        Nombres únicos sin distinguir mayúsculas. Sin SQL, expresiones ni referencias entre variables.</p>
+                </div>
+            </section>
+
+            @* Un datalist por endpoint con sus campos mapeados (se cargan perezosamente al usarlos) *@
+            @foreach (var (epID, campos) in _camposOrigen)
+            {
+                <datalist id="campos-ep-@epID">
+                    @foreach (var c in campos) { <option value="@c"></option> }
+                </datalist>
             }
-            <p class="small text-muted mb-0">El guardado de variables es independiente del guardado de mappings.
-                Nombres únicos sin distinguir mayúsculas. Sin SQL, expresiones ni referencias entre variables.
-                Para retirar el fallback, vacíe también sus dos campos asociados.</p>
+
+            @* Tokens de Transformación sugeridos en la última columna: fijos + xlate: dinámicos del crosswalk *@
+            <datalist id="tokens-transform">
+                <option value="(vacío: texto tal cual)"></option>
+                @foreach (var t in TokensTransformacion) { <option value="@t"></option> }
+                @foreach (var t in _tokensXlate) { <option value="@t"></option> }
+            </datalist>
         </div>
-    </section>
-
-    @* Un datalist por endpoint con sus campos mapeados (se cargan perezosamente al usarlos) *@
-    @foreach (var (epID, campos) in _camposOrigen)
-    {
-        <datalist id="campos-ep-@epID">
-            @foreach (var c in campos) { <option value="@c"></option> }
-        </datalist>
     }
-
-    @* Tokens de Transformación sugeridos en la última columna: fijos + xlate: dinámicos del crosswalk *@
-    <datalist id="tokens-transform">
-        <option value="(vacío: texto tal cual)"></option>
-        @foreach (var t in TokensTransformacion) { <option value="@t"></option> }
-        @foreach (var t in _tokensXlate) { <option value="@t"></option> }
-    </datalist>
 }
 
 @code {
     int _ifaceSel = 0;
+    string _tabActiva = "inspector";
     List<ConfigInterface> _interfaces = new();
     List<ConfigEndpoint> _endpoints = new();
     List<TransformMapping> _mappings = new();
@@ -234,6 +290,8 @@
         _tokensXlate = await CargarTokensXlateAsync();
     }
 
+    void SelectTab(string tab) => _tabActiva = tab;
+
     /// <summary>
     /// Construye los tokens <c>xlate:&lt;dominioCodigo&gt;:&lt;campoLogico&gt;</c> sugeridos a partir del
     /// crosswalk vigente: cada (<c>DominioID</c>, <c>CampoLogico</c>) distinto se combina con el <c>Codigo</c>
@@ -264,6 +322,9 @@
         // Precalentar la lista de campos de los endpoints ya usados por esta interfaz.
         foreach (var epID in _mappings.Select(m => m.EndpointIDOrigen).Concat(_variables.Select(v => v.EndpointIDOrigen)).Distinct())
             await AsegurarCamposAsync(epID);
+
+        // Reset a tab Inspector al cargar interfaz
+        _tabActiva = "inspector";
     }
 
     /// <summary>Carga (y cachea) los nombres de campo mapeados del endpoint, una sola vez.</summary>

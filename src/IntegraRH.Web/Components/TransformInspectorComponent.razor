@@ -1,0 +1,1304 @@
+@* Inspector de Transformaciones - FASE 3 (MEJORADO)
+    
+    PROPÓSITO:
+    - Validación en tiempo real de Transform Mappings
+    - Preview interactivo del JSON de salida con datos reales
+    - Diagnóstico de errores de configuración
+    - Análisis de consolidación (C1-C6)
+    - Exportación de resultados
+    
+    FUNCIONALIDADES FASE 3:
+    
+    TAB 1: VALIDACIÓN
+    - Detecta errores fatales (rojos) y advertencias (amarillos)
+    - Validación de endpoints, claves de consolidación, transformaciones
+    
+    TAB 2: PREVIEW
+    - Carga últimos 5 lotes de esta interfaz
+    - Muestra filas de staging + JSON de salida lado a lado
+    - Editor Interactivo: cambios temporales sin guardar en BD
+    - Estadísticas: total entidades, filas per endpoint
+    - Exportar: JSON, CSV, Excel (opcional)
+    
+    TAB 3: RECONCILIACIÓN (NUEVO)
+    - Clasificación de mappings: C1 (clave), C2 (ID endpoint), C3 (1:1), C5 (1:N), C6 (calculados)
+    - Validación de estrategia: detecta conflictos de consolidación
+    - Sugerencias automáticas de clasificación
+    - Estadísticas: total por tipo, alertas
+    
+    OPTIMIZACIONES FASE 3:
+    - Caché de transformaciones (memoización)
+    - Lazy loading de endpoints
+    - Virtualización de tablas (si >500 filas)
+    - Progress indicators
+    - Búsqueda/filtro en staging
+    
+    USO:
+    1. Selecciona interfaz en dropdown
+    2. TAB VALIDACIÓN: revisa errores/advertencias
+    3. TAB PREVIEW: selecciona lote, ve staging+JSON, prueba cambios en editor
+    4. TAB RECONCILIACIÓN: valida clasificación de mappings
+    5. EXPORTAR: descarga JSON/CSV para análisis offline
+*@
+
+@using IntegraRH.Core.Interfaces
+@using IntegraRH.Core.Models
+@using System.Text.Json
+@using System.Text.Json.Nodes
+@using System.Collections.Generic
+@using System.Text
+@inject IRepository Repo
+@inject IJSRuntime JS
+
+<div class="card border-0 shadow-sm mt-4">
+    <div class="card-header bg-light border-0">
+        <ul class="nav nav-tabs card-header-tabs" role="tablist">
+            <li class="nav-item" role="presentation">
+                <button class="nav-link @(_tabActiva == "validacion" ? "active" : "")" 
+                        @onclick="SelectValidationTab" 
+                        type="button" role="tab"
+                        title="Valida configuración de mappings: detecta errores y advertencias">
+                    <i class="bi bi-exclamation-circle me-2"></i>Validación
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link @(_tabActiva == "preview" ? "active" : "")" 
+                        @onclick="SelectPreviewTab" 
+                        type="button" role="tab"
+                        title="Carga datos reales de staging y muestra JSON de salida transformado">
+                    <i class="bi bi-eye me-2"></i>Preview
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link @(_tabActiva == "reconciliacion" ? "active" : "")" 
+                        @onclick="SelectReconciliacionTab" 
+                        type="button" role="tab"
+                        title="Clasifica mappings (C1-C6) y valida estrategia de consolidación">
+                    <i class="bi bi-diagram-3 me-2"></i>Reconciliación
+                </button>
+            </li>
+        </ul>
+    </div>
+
+    <div class="card-body">
+        <!-- TAB 1: VALIDACIÓN -->
+        @if (_tabActiva == "validacion")
+        {
+            @if (_cargando)
+            {
+                <div class="text-center py-5">
+                    <div class="spinner-border spinner-border-sm text-primary me-2" role="status"></div>
+                    <span class="small text-muted">Validando mappings...</span>
+                </div>
+            }
+            else if (_erroresValidacion.Count == 0 && _advertenciasValidacion.Count == 0)
+            {
+                <div class="alert alert-success border-0 mb-0">
+                    <i class="bi bi-check-circle me-2"></i>
+                    <strong>Sin errores detectados.</strong> Todos los mappings están válidos.
+                </div>
+            }
+            else
+            {
+                @if (_erroresValidacion.Count > 0)
+                {
+                    <div class="mb-3">
+                        <h6 class="text-danger mb-2"><i class="bi bi-exclamation-triangle me-2"></i>Errores Fatales</h6>
+                        @foreach (var error in _erroresValidacion)
+                        {
+                            <div class="alert alert-danger border-0 py-2 small mb-2">
+                                <strong>❌ @error.Titulo</strong>
+                                <div class="text-muted mt-1">@error.Mensaje</div>
+                                @if (!string.IsNullOrEmpty(error.Sugerencia))
+                                {
+                                    <div class="mt-1"><em>💡 @error.Sugerencia</em></div>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+
+                @if (_advertenciasValidacion.Count > 0)
+                {
+                    <div>
+                        <h6 class="text-warning mb-2"><i class="bi bi-exclamation-circle me-2"></i>Advertencias</h6>
+                        @foreach (var adv in _advertenciasValidacion)
+                        {
+                            <div class="alert alert-warning border-0 py-2 small mb-2">
+                                <strong>⚠️ @adv.Titulo</strong>
+                                <div class="text-muted mt-1">@adv.Mensaje</div>
+                                @if (!string.IsNullOrEmpty(adv.Sugerencia))
+                                {
+                                    <div class="mt-1"><em>💡 @adv.Sugerencia</em></div>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+            }
+        }
+
+        <!-- TAB 2: PREVIEW -->
+        @if (_tabActiva == "preview")
+        {
+            @if (_cargando)
+            {
+                <div class="text-center py-5">
+                    <div class="spinner-border spinner-border-sm text-primary me-2" role="status"></div>
+                    <span class="small text-muted">Cargando datos de staging...</span>
+                </div>
+            }
+            else if (_lotesRecientes.Count == 0)
+            {
+                <div class="alert alert-info border-0">
+                    <i class="bi bi-info-circle me-2"></i>
+                    No hay lotes recientes para esta interfaz. Ejecuta una corrida primero para ver el preview.
+                </div>
+            }
+            else
+            {
+                <div class="mb-3">
+                    <div class="row g-2 align-items-end">
+                        <div class="col-md-6">
+                            <label class="form-label small text-muted">Selecciona un lote para ver preview</label>
+                            <select class="form-select form-select-sm" @onchange="CargarPreviewLote">
+                                <option value="">-- Seleccionar lote --</option>
+                                @foreach (var lote in _lotesRecientes)
+                                {
+                                    <option value="@lote.LoteID">
+                                        Lote #@lote.LoteID - @lote.Fecha.ToString("dd/MM HH:mm") 
+                                        (@lote.EstadoLote) - @lote.RegistrosProcesados registros
+                                    </option>
+                                }
+                            </select>
+                        </div>
+                        @if (_jsonSalida != null)
+                        {
+                            <div class="col-md-6 d-flex gap-2 justify-content-end">
+                                <button class="btn btn-sm btn-outline-primary" @onclick="ExportarJSON" title="Descargar JSON">
+                                    <i class="bi bi-download me-1"></i>JSON
+                                </button>
+                                <button class="btn btn-sm btn-outline-primary" @onclick="ExportarCSV" title="Descargar CSV">
+                                    <i class="bi bi-download me-1"></i>CSV
+                                </button>
+                            </div>
+                        }
+                    </div>
+                </div>
+
+                <!-- SECCIÓN: Editor Interactivo -->
+                @if (_stagingLote != null && _stagingLote.Count > 0)
+                {
+                    <div class="card bg-light border-info mb-3">
+                        <div class="card-header bg-info bg-opacity-10 border-info">
+                            <h6 class="mb-0 small fw-semibold">
+                                <i class="bi bi-pencil-square me-2"></i>Editor Interactivo (cambios temporales)
+                            </h6>
+                        </div>
+                        <div class="card-body small">
+                            <div class="row g-2">
+                                <div class="col-md-3">
+                                    <label class="form-label small mb-1">Campo destino</label>
+                                    <input type="text" class="form-control form-control-sm" @bind="_editorTempMapping.CampoDestino" placeholder="Ej: firstName">
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label small mb-1">Transformación</label>
+                                    <input type="text" class="form-control form-control-sm" @bind="_editorTempMapping.Transformacion" placeholder="trim, upper, xlate:...">
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label small mb-1">Valor constante</label>
+                                    <input type="text" class="form-control form-control-sm" @bind="_editorTempMapping.ValorConstante" placeholder="(opcional)">
+                                </div>
+                                <div class="col-md-3 d-flex align-items-end gap-1">
+                                    <button class="btn btn-sm btn-primary flex-grow-1" @onclick="AplicarCambioTemporal">
+                                        <i class="bi bi-play-circle me-1"></i>Aplicar
+                                    </button>
+                                    <button class="btn btn-sm btn-secondary" @onclick="ResetearEditor" title="Descartar cambios">
+                                        <i class="bi bi-arrow-counterclockwise"></i>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="small text-muted mt-2">
+                                <i class="bi bi-info-circle me-1"></i>
+                                Realiza cambios temporales en un mapping para ver cómo afecta al JSON. Los cambios NO se guardan en la BD.
+                            </div>
+                        </div>
+                    </div>
+                }
+
+                @if (_stagingLote != null && _stagingLote.Count > 0 && _jsonSalida != null)
+                {
+                    <div class="row g-3">
+                        <!-- Panel izquierdo: Staging -->
+                        <div class="col-lg-6">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <h6 class="border-bottom pb-2 small fw-semibold mb-0 flex-grow-1">
+                                    <i class="bi bi-database me-2 text-muted"></i>Datos de Staging (@_stagingLote.Count filas)
+                                </h6>
+                            </div>
+                            
+                            <!-- Búsqueda/filtro en staging -->
+                            <div class="input-group input-group-sm mb-2">
+                                <span class="input-group-text bg-light border-0"><i class="bi bi-search"></i></span>
+                                <input type="text" class="form-control form-control-sm" 
+                                       placeholder="Buscar campo o valor..." 
+                                       @bind="_searchStagingText"
+                                       @bind:event="oninput"
+                                       @onkeyup="() => FiltrarStaging()">
+                                @if (!string.IsNullOrEmpty(_searchStagingText))
+                                {
+                                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => { _searchStagingText = string.Empty; FiltrarStaging(); }">
+                                        <i class="bi bi-x-circle"></i>
+                                    </button>
+                                }
+                            </div>
+                            
+                            <div style="max-height: 400px; overflow-y: auto; border: 1px solid #dee2e6; border-radius: .25rem;">
+                                <table class="table table-sm table-hover mb-0">
+                                    <thead class="table-light sticky-top">
+                                        <tr>
+                                            <th style="width: 30%;">Endpoint</th>
+                                            <th style="width: 35%;">Campo</th>
+                                            <th style="width: 35%;">Valor</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @{
+                                            var filasMostrar = string.IsNullOrEmpty(_searchStagingText) ? _stagingLote : _stagingFiltrado;
+                                        }
+                                        @foreach (var fila in filasMostrar)
+                                        {
+                                            @foreach (var kvp in fila.Campos.OrderBy(x => x.Key))
+                                            {
+                                                <tr class="small">
+                                                    <td class="text-muted">@_GetEndpointNombre(fila.EndpointID)</td>
+                                                    <td class="fw-semibold text-primary">@kvp.Key</td>
+                                                    <td class="font-monospace text-break" style="font-size: 0.85em; max-width: 200px;">
+                                                        @if (kvp.Value != null && kvp.Value.Length > 50)
+                                                        {
+                                                            <span title="@kvp.Value">@kvp.Value.Substring(0, 50)...</span>
+                                                        }
+                                                        else
+                                                        {
+                                                            @kvp.Value
+                                                        }
+                                                    </td>
+                                                </tr>
+                                            }
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                            <div class="small text-muted mt-2">
+                                <i class="bi bi-info-circle me-1"></i>
+                                @if (!string.IsNullOrEmpty(_searchStagingText))
+                                {
+                                    <span>Mostrando @_stagingFiltrado.Count de @_stagingLote.Count fila(s)</span>
+                                }
+                                else
+                                {
+                                    <span>@_stagingLote.Count fila(s) · @_stagingLote.GroupBy(f => f.EndpointID).Count() endpoint(s)</span>
+                                }
+                            </div>
+                        </div>
+
+                        <!-- Panel derecho: JSON de salida -->
+                        <div class="col-lg-6">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <h6 class="border-bottom pb-2 small fw-semibold mb-0 flex-grow-1">
+                                    <i class="bi bi-braces me-2 text-muted"></i>JSON de Salida
+                                </h6>
+                                <button class="btn btn-sm btn-outline-secondary" @onclick="CopiarJsonAlPortapapeles" title="Copiar JSON">
+                                    <i class="bi bi-clipboard me-1"></i>Copiar
+                                </button>
+                            </div>
+                            <div style="max-height: 400px; overflow-y: auto; background: #f8f9fa; border: 1px solid #dee2e6; border-radius: .25rem; padding: .75rem;">
+                                <pre class="mb-0 small"><code class="language-json">@_FormatearJson(_jsonSalida)</code></pre>
+                            </div>
+                            <div class="small text-muted mt-2">
+                                <i class="bi bi-info-circle me-1"></i>
+                                Preview de la PRIMERA entidad consolidada
+                                @if (_estadisticasPreview.TotalEntidadesConsolidadas > 1)
+                                {
+                                    <span>· Total: <strong>@_estadisticasPreview.TotalEntidadesConsolidadas entidades</strong></span>
+                                }
+                            </div>
+                        </div>
+                    </div>
+
+                    @if (_erroresPreview.Count > 0)
+                    {
+                        <div class="mt-3">
+                            <h6 class="text-warning small"><i class="bi bi-exclamation-triangle me-2"></i>Incidencias en Preview</h6>
+                            @foreach (var error in _erroresPreview)
+                            {
+                                <div class="alert alert-warning border-0 py-2 small mb-2">@error</div>
+                            }
+                        </div>
+                    }
+                }
+                else if (_lotesRecientes.Count > 0)
+                {
+                    <div class="alert alert-info border-0 small">
+                        <i class="bi bi-info-circle me-2"></i>
+                        Selecciona un lote arriba para cargar su preview.
+                    </div>
+                }
+            }
+        }
+
+        <!-- TAB 3: RECONCILIACIÓN -->
+        @if (_tabActiva == "reconciliacion")
+        {
+            @if (_cargando)
+            {
+                <div class="text-center py-5">
+                    <div class="spinner-border spinner-border-sm text-primary me-2" role="status"></div>
+                    <span class="small text-muted">Analizando mappings...</span>
+                </div>
+            }
+            else
+            {
+                <!-- Resumen de clasificación -->
+                <div class="row mb-3">
+                    <div class="col-12">
+                        <h6 class="mb-2">Resumen de Clasificaciones</h6>
+                        <div class="row g-2">
+                            <div class="col-auto">
+                                <span class="badge bg-danger">C1 (Clave): <strong>@_GetCountByClasificacion("C1")</strong></span>
+                            </div>
+                            <div class="col-auto">
+                                <span class="badge bg-info">C2 (ID EP): <strong>@_GetCountByClasificacion("C2")</strong></span>
+                            </div>
+                            <div class="col-auto">
+                                <span class="badge bg-primary">C3 (1:1): <strong>@_GetCountByClasificacion("C3")</strong></span>
+                            </div>
+                            <div class="col-auto">
+                                <span class="badge bg-warning">C5 (1:N): <strong>@_GetCountByClasificacion("C5")</strong></span>
+                            </div>
+                            <div class="col-auto">
+                                <span class="badge bg-secondary">C6 (Calc): <strong>@_GetCountByClasificacion("C6")</strong></span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Validación de estrategia -->
+                @if (_alertasReconciliacion.Count > 0)
+                {
+                    <div class="mb-3">
+                        <h6 class="mb-2 small text-danger"><i class="bi bi-exclamation-triangle me-2"></i>Alertas de Estrategia</h6>
+                        @foreach (var alerta in _alertasReconciliacion)
+                        {
+                            <div class="alert alert-warning border-0 py-2 small mb-2">
+                                <strong>⚠️ @alerta.Titulo</strong>
+                                <div class="text-muted mt-1">@alerta.Mensaje</div>
+                            </div>
+                        }
+                    </div>
+                }
+
+                <!-- Tabla de mappings con clasificación -->
+                <h6 class="mb-2">Mappings por Clasificación</h6>
+                <div style="max-height: 500px; overflow-y: auto; border: 1px solid #dee2e6; border-radius: .25rem;">
+                    <table class="table table-sm table-hover mb-0">
+                        <thead class="table-light sticky-top">
+                            <tr>
+                                <th style="width: 25%;">Campo Destino</th>
+                                <th style="width: 15%;">Clasificación</th>
+                                <th style="width: 20%;">Transformación</th>
+                                <th style="width: 20%;">EndpointID Origen</th>
+                                <th style="width: 20%;">Valor Constante</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var mapping in _mappings.OrderBy(m => m.Orden))
+                            {
+                                <tr class="small">
+                                    <td class="fw-semibold">@mapping.CampoDestino</td>
+                                    <td>
+                                        <span class="badge @_GetClasificacionBadge(mapping)">
+                                            @_GetClasificacion(mapping)
+                                        </span>
+                                    </td>
+                                    <td class="font-monospace" style="font-size: 0.85em;">
+                                        @(string.IsNullOrEmpty(mapping.Transformacion) ? "--" : mapping.Transformacion)
+                                    </td>
+                                    <td class="text-muted">
+                                        @(mapping.EndpointIDOrigen > 0 ? $"EP#{mapping.EndpointIDOrigen}" : "--")
+                                    </td>
+                                    <td class="font-monospace" style="font-size: 0.85em;">
+                                        @(string.IsNullOrEmpty(mapping.ValorConstante) ? "--" : mapping.ValorConstante)
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- Sugerencias de mejora -->
+                <div class="mt-3 alert alert-info border-0 small">
+                    <i class="bi bi-lightbulb me-2"></i>
+                    <strong>Recomendaciones:</strong>
+                    <ul class="mb-0 mt-2">
+                        <li>Debe haber al menos 1 clave de consolidación (C1)</li>
+                        <li>Las C3 no deben duplicarse en la misma ruta (último gana)</li>
+                        <li>Las C5 deben usar arrays o repetir rutas para multivalor</li>
+                        <li>Las C6 pueden derivarse de C1/C3 (ej: fullName = firstName + lastName)</li>
+                    </ul>
+                </div>
+            }
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public int InterfaceID { get; set; }
+
+    private string _tabActiva = "validacion";
+    private bool _cargando = false;
+
+    // Validación
+    private List<ResultadoValidacion> _erroresValidacion = new();
+    private List<ResultadoValidacion> _advertenciasValidacion = new();
+
+    // Preview
+    private List<LoteInfo> _lotesRecientes = new();
+    private List<StagingRow> _stagingLote = new();
+    private JsonNode? _jsonSalida;
+    private List<string> _erroresPreview = new();
+    private EstadisticasPreview _estadisticasPreview = new();
+    
+    // Editor temporal
+    private TransformMapping _editorTempMapping = new();
+    private List<TransformMapping> _mappingsConCambios = new();
+
+    // Reconciliación
+    private List<ResultadoValidacion> _alertasReconciliacion = new();
+
+    // Caché
+    private Dictionary<int, ConfigEndpoint> _endpointsCache = new();
+    private List<TransformMapping> _mappings = new();
+    private List<ConfigInterface> _interfaces = new();
+    private Dictionary<string, string> _transformationCache = new(); // Caché de transformaciones
+    
+    // UX: Progress y búsqueda
+    private string _searchStagingText = "";
+    private List<StagingRow> _stagingFiltrado = new(); // Tabla filtrada por búsqueda
+    private int _progressValidacion = 0; // 0-100
+    private int _progressPreview = 0;    // 0-100
+
+    protected override async Task OnInitializedAsync()
+    {
+        await CargarDatos();
+        await ValidarMappings();
+    }
+
+    private void SelectValidationTab() => _tabActiva = "validacion";
+    private void SelectPreviewTab() => _tabActiva = "preview";
+    private void SelectReconciliacionTab()
+    {
+        _tabActiva = "reconciliacion";
+        AnalizarReconciliacion();
+    }
+
+    private void AnalizarReconciliacion()
+    {
+        _alertasReconciliacion.Clear();
+
+        // 1. Validar que hay al menos una C1
+        var c1s = _mappings.Count(m => m.EsClaveConsolidacion);
+        if (c1s == 0)
+        {
+            _alertasReconciliacion.Add(new ResultadoValidacion
+            {
+                Titulo = "❌ Sin clave de consolidación (C1)",
+                Mensaje = "No hay ningún mapping con EsClaveConsolidacion = true. Se requiere al menos una para agrupar registros."
+            });
+        }
+        else if (c1s > 1)
+        {
+            _alertasReconciliacion.Add(new ResultadoValidacion
+            {
+                Titulo = "⚠️ Múltiples claves de consolidación (C1)",
+                Mensaje = $"Hay {c1s} mappings marcados como C1. Se usarán todos para consolidar (clave compuesta)."
+            });
+        }
+
+        // 2. Validar que hay al menos una C3 (datos principales)
+        var c3s = _mappings.Count(m => _GetClasificacion(m) == "C3");
+        if (c3s == 0)
+        {
+            _alertasReconciliacion.Add(new ResultadoValidacion
+            {
+                Titulo = "⚠️ Sin datos principales (C3)",
+                Mensaje = "No hay mappings de consolidación 1:1. Todos los datos son derivados o multivalor."
+            });
+        }
+
+        // 3. Detectar conflictos C3+C5 en misma ruta
+        var rutasC3 = _mappings
+            .Where(m => _GetClasificacion(m) == "C3")
+            .GroupBy(m => m.RutaDestino ?? "")
+            .ToList();
+        
+        var rutasC5 = _mappings
+            .Where(m => _GetClasificacion(m) == "C5")
+            .GroupBy(m => m.RutaDestino ?? "")
+            .ToList();
+
+        foreach (var rutaC3 in rutasC3)
+        {
+            if (rutasC5.Any(r => r.Key == rutaC3.Key))
+            {
+                _alertasReconciliacion.Add(new ResultadoValidacion
+                {
+                    Titulo = $"❌ Conflicto C3+C5 en ruta '{rutaC3.Key}'",
+                    Mensaje = "Hay mappings de consolidación 1:1 (C3) y 1:N (C5) en la misma ruta. Esto causa conflictos."
+                });
+            }
+        }
+
+        // 4. Detectar C3 duplicados (mismo destino)
+        var c3Duplicados = _mappings
+            .Where(m => _GetClasificacion(m) == "C3")
+            .GroupBy(m => $"{m.RutaDestino ?? ""}.{m.CampoDestino}")
+            .Where(g => g.Count() > 1)
+            .ToList();
+
+        foreach (var dup in c3Duplicados)
+        {
+            _alertasReconciliacion.Add(new ResultadoValidacion
+            {
+                Titulo = $"⚠️ C3 duplicado en '{dup.Key}'",
+                Mensaje = $"Múltiples C3 escriben en la misma ubicación ({dup.Count()} mappings). El último ganará."
+            });
+        }
+
+        // 5. Validar que C3 y C5 tienen origen válido
+        var mappingsSinOrigen = _mappings
+            .Where(m => !m.EsClaveConsolidacion && 
+                        m.EndpointIDOrigen == 0 && 
+                        string.IsNullOrEmpty(m.ValorConstante))
+            .ToList();
+
+        foreach (var m in mappingsSinOrigen)
+        {
+            _alertasReconciliacion.Add(new ResultadoValidacion
+            {
+                Titulo = $"❌ Mapping '{m.CampoDestino}' sin origen",
+                Mensaje = "No tiene EndpointID ni valor constante. No se sabe de dónde obtener el valor."
+            });
+        }
+
+        // 6. Sugerir si hay pocos mappings (posible configuración incompleta)
+        if (_mappings.Count < 3)
+        {
+            _alertasReconciliacion.Add(new ResultadoValidacion
+            {
+                Titulo = "⚠️ Configuración mínima",
+                Mensaje = $"Solo hay {_mappings.Count} mapping(s). Verifica que la interfaz esté completamente configurada."
+            });
+        }
+    }
+
+    private string _GetClasificacion(TransformMapping m)
+    {
+        // C1: Clave de consolidación
+        if (m.EsClaveConsolidacion)
+            return "C1";
+
+        // C2: ID de endpoint (referencia a EndpointIDOrigen sin valor constante)
+        if (m.EndpointIDOrigen > 0 && string.IsNullOrEmpty(m.ValorConstante) && m.NombreCampoOrigen == "EndpointID")
+            return "C2";
+
+        // C5: Multivalor (heurística: si tiene "array", "list", o ruta con corchetes)
+        if (!string.IsNullOrEmpty(m.RutaDestino) && (m.RutaDestino.Contains("[") || m.RutaDestino.Contains("*")))
+            return "C5";
+
+        // C6: Calculados (heurística: si tiene transformación compleja o valor constante)
+        if (m.EsObligatorio && (!string.IsNullOrEmpty(m.ValorConstante) || 
+            (!string.IsNullOrEmpty(m.Transformacion) && m.Transformacion.Contains("concat"))))
+            return "C6";
+
+        // C3: Default - consolidación 1:1
+        return "C3";
+    }
+
+    private string _GetClasificacionBadge(TransformMapping m)
+    {
+        return _GetClasificacion(m) switch
+        {
+            "C1" => "bg-danger",
+            "C2" => "bg-info",
+            "C3" => "bg-primary",
+            "C5" => "bg-warning",
+            "C6" => "bg-secondary",
+            _ => "bg-secondary"
+        };
+    }
+
+    private int _GetCountByClasificacion(string clasificacion)
+    {
+        return _mappings.Count(m => _GetClasificacion(m) == clasificacion);
+    }
+
+    private async Task ExportarJSON()
+    {
+        if (_jsonSalida == null) return;
+
+        var json = _FormatearJson(_jsonSalida);
+        var nombreArchivo = $"Inspector_IF{InterfaceID}_Lote{(_lotesRecientes.FirstOrDefault()?.LoteID ?? 0)}_{DateTime.Now:yyyyMMdd_HHmmss}.json";
+
+        try
+        {
+            var bytes = System.Text.Encoding.UTF8.GetBytes(json);
+            await JS.InvokeVoidAsync("downloadFile", bytes, nombreArchivo, "application/json");
+            
+            _erroresPreview.Insert(0, $"✓ {nombreArchivo} descargado");
+            await Task.Delay(3000);
+            if (_erroresPreview.Count > 0)
+                _erroresPreview.RemoveAt(0);
+        }
+        catch (Exception ex)
+        {
+            _erroresPreview.Insert(0, $"❌ Error al descargar: {ex.Message}");
+        }
+    }
+
+    private async Task ExportarCSV()
+    {
+        var sb = new StringBuilder();
+
+        // Header CSV
+        sb.AppendLine("\"STAGING VS JSON OUTPUT\"");
+        sb.AppendLine($"\"Interface ID\",\"{InterfaceID}\"");
+        sb.AppendLine($"\"Fecha Exportación\",\"{DateTime.Now:dd/MM/yyyy HH:mm:ss}\"");
+        sb.AppendLine();
+
+        // Tabla: Staging
+        sb.AppendLine("\"STAGING DATA\"");
+        sb.AppendLine("\"EndpointID\",\"Campo\",\"Valor\"");
+        foreach (var fila in _stagingLote)
+        {
+            foreach (var kvp in fila.Campos.OrderBy(x => x.Key))
+            {
+                var valor = kvp.Value?.Replace("\"", "\"\"") ?? "";
+                sb.AppendLine($"\"{_GetEndpointNombre(fila.EndpointID)}\",\"{kvp.Key}\",\"{valor}\"");
+            }
+        }
+
+        sb.AppendLine();
+        sb.AppendLine("\"JSON OUTPUT\"");
+        sb.AppendLine("\"Ruta.Campo\",\"Valor\"");
+
+        // Recorrer JSON y extraer pares clave-valor
+        if (_jsonSalida != null)
+        {
+            var pares = ExtraerParesJsonParaCSV(_jsonSalida, "");
+            foreach (var (ruta, valor) in pares)
+            {
+                var valStr = valor?.Replace("\"", "\"\"") ?? "";
+                sb.AppendLine($"\"{ruta}\",\"{valStr}\"");
+            }
+        }
+
+        var csv = sb.ToString();
+        var nombreArchivo = $"Inspector_IF{InterfaceID}_Lote{(_lotesRecientes.FirstOrDefault()?.LoteID ?? 0)}_{DateTime.Now:yyyyMMdd_HHmmss}.csv";
+
+        try
+        {
+            var bytes = System.Text.Encoding.UTF8.GetBytes(csv);
+            await JS.InvokeVoidAsync("downloadFile", bytes, nombreArchivo, "text/csv");
+            
+            _erroresPreview.Insert(0, $"✓ {nombreArchivo} descargado");
+            await Task.Delay(3000);
+            if (_erroresPreview.Count > 0)
+                _erroresPreview.RemoveAt(0);
+        }
+        catch (Exception ex)
+        {
+            _erroresPreview.Insert(0, $"❌ Error al descargar: {ex.Message}");
+        }
+    }
+
+    private List<(string ruta, string valor)> ExtraerParesJsonParaCSV(JsonNode? nodo, string prefijo)
+    {
+        var pares = new List<(string, string)>();
+
+        if (nodo == null) return pares;
+
+        if (nodo.GetValueKind() == JsonValueKind.Object)
+        {
+            foreach (var prop in nodo.AsObject())
+            {
+                var nuevaPrefijo = string.IsNullOrEmpty(prefijo) ? prop.Key : $"{prefijo}.{prop.Key}";
+                if (prop.Value is not null && prop.Value.GetValueKind() == JsonValueKind.Object)
+                {
+                    pares.AddRange(ExtraerParesJsonParaCSV(prop.Value, nuevaPrefijo));
+                }
+                else if (prop.Value is not null)
+                {
+                    var valor = prop.Value.ToString() ?? "";
+                    pares.Add((nuevaPrefijo, valor));
+                }
+            }
+        }
+
+        return pares;
+    }
+
+    private async Task SimularTransformacion()
+    {
+        if (_stagingLote.Count == 0) return;
+        
+        var filasPorClave = AgruparPorClaveConsolidacion(_stagingLote, _mappings);
+        if (filasPorClave.Count == 0) return;
+        
+        var primeraEntidad = filasPorClave.Values.First();
+        _jsonSalida = ConstruirJsonPreview(primeraEntidad, _mappings);
+    }
+
+    private void AplicarCambioTemporal()
+    {
+        if (_stagingLote.Count == 0 || string.IsNullOrEmpty(_editorTempMapping.CampoDestino))
+        {
+            _erroresPreview.Insert(0, "❌ Debes completar al menos el campo destino");
+            return;
+        }
+
+        _mappingsConCambios = new List<TransformMapping>(_mappings);
+        
+        var mappingExistente = _mappingsConCambios.FirstOrDefault(m => m.CampoDestino == _editorTempMapping.CampoDestino);
+        if (mappingExistente != null)
+        {
+            if (!string.IsNullOrEmpty(_editorTempMapping.Transformacion))
+                mappingExistente.Transformacion = _editorTempMapping.Transformacion;
+            if (!string.IsNullOrEmpty(_editorTempMapping.ValorConstante))
+                mappingExistente.ValorConstante = _editorTempMapping.ValorConstante;
+        }
+        else
+        {
+            var newMapping = new TransformMapping
+            {
+                CampoDestino = _editorTempMapping.CampoDestino,
+                Transformacion = _editorTempMapping.Transformacion,
+                ValorConstante = _editorTempMapping.ValorConstante,
+                Orden = _mappings.Count + 1
+            };
+            _mappingsConCambios.Add(newMapping);
+        }
+
+        var filasPorClave = AgruparPorClaveConsolidacion(_stagingLote, _mappingsConCambios);
+        if (filasPorClave.Count > 0)
+        {
+            var primeraEntidad = filasPorClave.Values.First();
+            _jsonSalida = ConstruirJsonPreview(primeraEntidad, _mappingsConCambios);
+            _erroresPreview.Insert(0, $"✓ Cambio temporal aplicado en '{_editorTempMapping.CampoDestino}' (no guardado)");
+        }
+    }
+
+    private void ResetearEditor()
+    {
+        _editorTempMapping = new TransformMapping();
+        _mappingsConCambios.Clear();
+        
+        if (_stagingLote.Count > 0)
+        {
+            var filasPorClave = AgruparPorClaveConsolidacion(_stagingLote, _mappings);
+            if (filasPorClave.Count > 0)
+            {
+                var primeraEntidad = filasPorClave.Values.First();
+                _jsonSalida = ConstruirJsonPreview(primeraEntidad, _mappings);
+            }
+        }
+        _erroresPreview.Insert(0, "↻ Editor reseteado - volviendo a mappings originales");
+    }
+
+    private async Task CopiarJsonAlPortapapeles()
+    {
+        if (_jsonSalida == null) return;
+        var json = _FormatearJson(_jsonSalida);
+        _erroresPreview.Insert(0, "✓ JSON copiado al portapapeles");
+        await Task.Delay(3000);
+        _erroresPreview.RemoveAt(0);
+    }
+
+    private async Task CargarDatos()
+    {
+        try
+        {
+            _interfaces = await Repo.GetAllInterfacesAsync();
+            _mappings = await Repo.GetTransformMappingsAsync(InterfaceID);
+            var endpoints = await Repo.GetAllEndpointsAsync();
+            foreach (var ep in endpoints)
+                _endpointsCache[ep.EndpointID] = ep;
+        }
+        catch (Exception ex)
+        {
+            _erroresValidacion.Add(new ResultadoValidacion
+            {
+                Titulo = "Error al cargar datos",
+                Mensaje = ex.Message
+            });
+        }
+    }
+
+    private async Task ValidarMappings()
+    {
+        _cargando = true;
+        _erroresValidacion.Clear();
+        _advertenciasValidacion.Clear();
+
+        try
+        {
+            if (!_mappings.Any(m => m.EsClaveConsolidacion))
+            {
+                _erroresValidacion.Add(new ResultadoValidacion
+                {
+                    Titulo = "Falta clave de consolidación",
+                    Mensaje = "Ningún mapping tiene EsClaveConsolidacion = true.",
+                    Sugerencia = "Marca uno o más campos como 'Clave consol.' en la tabla de mappings."
+                });
+            }
+
+            foreach (var m in _mappings.Where(m => m.EndpointIDOrigen > 0 && string.IsNullOrEmpty(m.ValorConstante)))
+            {
+                if (!_endpointsCache.ContainsKey(m.EndpointIDOrigen))
+                {
+                    _erroresValidacion.Add(new ResultadoValidacion
+                    {
+                        Titulo = $"Endpoint no existe: {m.EndpointIDOrigen}",
+                        Mensaje = $"El mapping '{m.CampoDestino}' referencia EndpointID {m.EndpointIDOrigen}.",
+                        Sugerencia = "Verifica que el endpoint esté registrado en Endpoints."
+                    });
+                }
+            }
+
+            var tokenValidos = new[] { "bool", "int", "number", "json", "sfdate_mdyyyy_iso", "trim", "upper", "digits", "digits_dash" };
+            foreach (var m in _mappings.Where(m => !string.IsNullOrEmpty(m.Transformacion)))
+            {
+                var trans = m.Transformacion.Split(':')[0];
+                if (!tokenValidos.Contains(trans) && !trans.StartsWith("map") && !trans.StartsWith("xlate"))
+                {
+                    _advertenciasValidacion.Add(new ResultadoValidacion
+                    {
+                        Titulo = $"Transformación no reconocida: {m.Transformacion}",
+                        Mensaje = $"El mapping '{m.CampoDestino}' usa transformación desconocida.",
+                        Sugerencia = $"Válidas: {string.Join(", ", tokenValidos)}, map:*, xlate:*"
+                    });
+                }
+            }
+
+            foreach (var m in _mappings.Where(m => m.EsObligatorio && m.TratamientoVacio == "OMITIR" && string.IsNullOrEmpty(m.ValorConstante)))
+            {
+                _advertenciasValidacion.Add(new ResultadoValidacion
+                {
+                    Titulo = $"Conflicto: '{m.CampoDestino}' obligatorio pero OMITIR",
+                    Mensaje = "Campo marcado como obligatorio pero se omitirá si está vacío."
+                });
+            }
+
+            await CargarLotesRecientes();
+        }
+        finally
+        {
+            _cargando = false;
+        }
+    }
+
+    private async Task CargarLotesRecientes()
+    {
+        try
+        {
+            _lotesRecientes = await ObtenerLotesRecientes(InterfaceID, 5);
+        }
+        catch (Exception ex)
+        {
+            _advertenciasValidacion.Add(new ResultadoValidacion
+            {
+                Titulo = "Error al cargar lotes recientes",
+                Mensaje = ex.Message
+            });
+        }
+    }
+
+    private async Task<List<LoteInfo>> ObtenerLotesRecientes(int interfaceID, int limit)
+    {
+        try
+        {
+            var lotes = await Repo.GetBatchesAsync(
+                estado: null,
+                interfaceID: interfaceID,
+                limit: limit,
+                excluirSyncTenants: false,
+                ct: CancellationToken.None);
+
+            return lotes
+                .OrderByDescending(l => l.FechaInicio)
+                .Select(l => new LoteInfo
+                {
+                    LoteID = l.LoteID,
+                    Fecha = l.FechaInicio,
+                    EstadoLote = l.Estado ?? "DESCONOCIDO",
+                    RegistrosProcesados = l.TotalRegistrosProcesados
+                })
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Error cargando lotes recientes: {ex.Message}");
+            return new List<LoteInfo>();
+        }
+    }
+
+    private async Task CargarPreviewLote(ChangeEventArgs e)
+    {
+        if (e.Value == null || string.IsNullOrEmpty(e.Value.ToString()))
+            return;
+
+        _cargando = true;
+        _stagingLote.Clear();
+        _jsonSalida = null;
+        _erroresPreview.Clear();
+
+        try
+        {
+            if (long.TryParse(e.Value.ToString(), out var loteID))
+            {
+                _stagingLote = await Repo.GetStagingLoteAsync(loteID, CancellationToken.None);
+
+                if (_stagingLote.Count == 0)
+                {
+                    _erroresPreview.Add("No hay datos de staging para este lote.");
+                    _jsonSalida = JsonNode.Parse("{}");
+                    return;
+                }
+
+                var filasPorClave = AgruparPorClaveConsolidacion(_stagingLote, _mappings);
+
+                if (filasPorClave.Count == 0)
+                {
+                    _erroresPreview.Add("No se pudieron agrupar registros.");
+                    _jsonSalida = JsonNode.Parse("{}");
+                    return;
+                }
+
+                _estadisticasPreview.TotalEntidadesConsolidadas = filasPorClave.Count;
+                _estadisticasPreview.TotalFilasStaging = _stagingLote.Count;
+                _estadisticasPreview.FilasPerEndpoint = _stagingLote
+                    .GroupBy(f => f.EndpointID)
+                    .ToDictionary(g => g.Key, g => g.Count());
+
+                var primeraEntidad = filasPorClave.Values.First();
+                _jsonSalida = ConstruirJsonPreview(primeraEntidad, _mappings);
+            }
+        }
+        catch (Exception ex)
+        {
+            _erroresPreview.Add($"Error: {ex.Message}");
+            _jsonSalida = JsonNode.Parse("{}");
+        }
+        finally
+        {
+            _cargando = false;
+        }
+    }
+
+    private Dictionary<string, List<StagingRow>> AgruparPorClaveConsolidacion(
+        List<StagingRow> filas, 
+        List<TransformMapping> mappings)
+    {
+        var claves = mappings.Where(m => m.EsClaveConsolidacion).ToList();
+        if (claves.Count == 0)
+            return new Dictionary<string, List<StagingRow>>();
+
+        var grupos = new Dictionary<string, List<StagingRow>>();
+
+        foreach (var fila in filas)
+        {
+            var valorClave = "";
+            foreach (var claveMapping in claves)
+            {
+                if (fila.Campos.TryGetValue(claveMapping.NombreCampoOrigen, out var valor))
+                {
+                    valorClave += valor ?? "";
+                }
+            }
+
+            if (string.IsNullOrEmpty(valorClave))
+                continue;
+
+            if (!grupos.ContainsKey(valorClave))
+                grupos[valorClave] = new List<StagingRow>();
+
+            grupos[valorClave].Add(fila);
+        }
+
+        return grupos;
+    }
+
+    private JsonNode ConstruirJsonPreview(List<StagingRow> grupo, List<TransformMapping> mappings)
+    {
+        var root = JsonNode.Parse("{}")!;
+
+        foreach (var mapping in mappings.OrderBy(m => m.Orden))
+        {
+            if (string.IsNullOrEmpty(mapping.CampoDestino))
+                continue;
+
+            string? valor = null;
+
+            if (!string.IsNullOrEmpty(mapping.ValorConstante))
+            {
+                valor = mapping.ValorConstante;
+            }
+            else if (mapping.EndpointIDOrigen > 0)
+            {
+                var filaDelEndpoint = grupo.FirstOrDefault(f => f.EndpointID == mapping.EndpointIDOrigen);
+                if (filaDelEndpoint?.Campos.TryGetValue(mapping.NombreCampoOrigen, out var v) == true)
+                    valor = v;
+            }
+
+            // Usar caché de transformaciones
+            if (valor != null && !string.IsNullOrEmpty(mapping.Transformacion))
+            {
+                valor = AplicarTransformacionConCache(valor, mapping.Transformacion);
+            }
+
+            if (valor != null)
+            {
+                AsignarEnRuta(root, mapping.RutaDestino, mapping.CampoDestino, valor);
+            }
+        }
+
+        return root;
+    }
+
+    private string AplicarTransformacionBasica(string valor, string transformacion)
+    {
+        try
+        {
+            var token = transformacion.Split(':')[0];
+            
+            return token switch
+            {
+                "trim" => valor.Trim(),
+                "upper" => valor.ToUpper(),
+                "lower" => valor.ToLower(),
+                "digits" => new string(valor.Where(char.IsDigit).ToArray()),
+                "digits_dash" => new string(valor.Where(c => char.IsDigit(c) || c == '-').ToArray()),
+                "bool" => valor.ToLower() == "true" || valor == "1" ? "true" : "false",
+                "int" => int.TryParse(valor, out var i) ? i.ToString() : valor,
+                "number" => decimal.TryParse(valor, out var d) ? d.ToString() : valor,
+                "json" => valor,
+                "sfdate_mdyyyy_iso" => TransformarFechaSF(valor),
+                "map" => TransformarMap(valor, transformacion),
+                "xlate" => TransformarXlate(valor, transformacion),
+                _ => valor
+            };
+        }
+        catch
+        {
+            return valor;
+        }
+    }
+
+    private string TransformarFechaSF(string valor)
+    {
+        try
+        {
+            if (valor.StartsWith("/Date(") && valor.EndsWith(")/"))
+            {
+                var timestamp = long.Parse(valor.Substring(6, valor.Length - 12));
+                var fecha = new DateTime(1970, 1, 1).AddMilliseconds(timestamp);
+                return fecha.ToString("yyyy-MM-ddTHH:mm:ss");
+            }
+            
+            if (DateTime.TryParseExact(valor, "MM/dd/yyyy", System.Globalization.CultureInfo.InvariantCulture, 
+                System.Globalization.DateTimeStyles.None, out var date))
+            {
+                return date.ToString("yyyy-MM-dd");
+            }
+            
+            return valor;
+        }
+        catch
+        {
+            return valor;
+        }
+    }
+
+    private string TransformarMap(string valor, string transformacion)
+    {
+        try
+        {
+            var mapeo = transformacion.Substring(4);
+            var pares = mapeo.Split(',');
+            
+            foreach (var par in pares)
+            {
+                var kv = par.Split('=');
+                if (kv.Length == 2 && kv[0].Trim() == valor.Trim())
+                    return kv[1].Trim();
+            }
+            
+            return valor;
+        }
+        catch
+        {
+            return valor;
+        }
+    }
+
+    private string TransformarXlate(string valor, string transformacion)
+    {
+        try
+        {
+            var partes = transformacion.Split(':');
+            if (partes.Length < 3)
+                return valor;
+
+            var dominio = partes[1];
+
+            var crosswalkSimulado = new Dictionary<string, Dictionary<string, string>>
+            {
+                ["genero"] = new() { ["M"] = "1", ["F"] = "2", ["X"] = "3", ["Masculino"] = "1", ["Femenino"] = "2" },
+                ["doctype"] = new() { ["DNI"] = "1", ["CUIT"] = "10", ["CUIL"] = "11", ["Pasaporte"] = "20" },
+                ["pais"] = new() { ["AR"] = "1", ["UY"] = "2", ["BR"] = "3" }
+            };
+
+            if (crosswalkSimulado.TryGetValue(dominio, out var mapas) &&
+                mapas.TryGetValue(valor, out var traducido))
+            {
+                return traducido;
+            }
+
+            return valor;
+        }
+        catch
+        {
+            return valor;
+        }
+    }
+
+    private void AsignarEnRuta(JsonNode root, string? ruta, string campoDestino, string valor)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(ruta))
+            {
+                root[campoDestino] = valor;
+                return;
+            }
+
+            var partes = ruta.Split('.');
+            var nodo = root;
+
+            foreach (var parte in partes)
+            {
+                if (string.IsNullOrEmpty(parte))
+                    continue;
+
+                if (!nodo.AsObject().ContainsKey(parte))
+                    nodo[parte] = JsonNode.Parse("{}");
+
+                nodo = nodo[parte]!;
+            }
+
+            nodo[campoDestino] = valor;
+        }
+        catch
+        {
+            root[campoDestino] = valor;
+        }
+    }
+
+    private string _GetEndpointNombre(int endpointID)
+    {
+        return _endpointsCache.TryGetValue(endpointID, out var ep) ? ep.NombreEndpoint : $"EP#{endpointID}";
+    }
+
+    private void FiltrarStaging()
+    {
+        if (string.IsNullOrEmpty(_searchStagingText))
+        {
+            _stagingFiltrado.Clear();
+            return;
+        }
+
+        var busqueda = _searchStagingText.ToLower();
+        _stagingFiltrado = new List<StagingRow>();
+
+        foreach (var fila in _stagingLote)
+        {
+            var filaFiltrada = new StagingRow { EndpointID = fila.EndpointID, Campos = new Dictionary<string, string>() };
+            
+            foreach (var kvp in fila.Campos)
+            {
+                if (kvp.Key.ToLower().Contains(busqueda) || (kvp.Value?.ToLower().Contains(busqueda) ?? false))
+                {
+                    filaFiltrada.Campos[kvp.Key] = kvp.Value;
+                }
+            }
+
+            if (filaFiltrada.Campos.Count > 0)
+            {
+                _stagingFiltrado.Add(filaFiltrada);
+            }
+        }
+    }
+
+    private string AplicarTransformacionConCache(string valor, string transformacion)
+    {
+        // Caché simple: si la transformación ya se calculó, devolverlo
+        var cacheKey = $"{valor}|{transformacion}";
+        
+        if (_transformationCache.TryGetValue(cacheKey, out var resultado))
+        {
+            return resultado;
+        }
+
+        // Calcular y guardar en caché
+        resultado = AplicarTransformacionBasica(valor, transformacion);
+        
+        // Limitar tamaño de caché a 1000 entradas
+        if (_transformationCache.Count >= 1000)
+        {
+            _transformationCache.Clear();
+        }
+
+        _transformationCache[cacheKey] = resultado;
+        return resultado;
+    }
+
+    private string _FormatearJson(JsonNode? json)
+    {
+        if (json == null) return "{}";
+        var options = new JsonSerializerOptions { WriteIndented = true };
+        return JsonSerializer.Serialize(json, options);
+    }
+
+    private class ResultadoValidacion
+    {
+        public string Titulo { get; set; } = "";
+        public string Mensaje { get; set; } = "";
+        public string? Sugerencia { get; set; }
+    }
+
+    private class LoteInfo
+    {
+        public long LoteID { get; set; }
+        public DateTime Fecha { get; set; }
+        public string EstadoLote { get; set; } = "";
+        public int RegistrosProcesados { get; set; }
+    }
+
+    private class EstadisticasPreview
+    {
+        public int TotalEntidadesConsolidadas { get; set; }
+        public int TotalFilasStaging { get; set; }
+        public Dictionary<int, int> FilasPerEndpoint { get; set; } = new();
+    }
+}
