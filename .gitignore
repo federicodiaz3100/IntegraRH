@@ -18,8 +18,8 @@ deploy/
 IntegraRH-LITE.zip.*
 
 # ── Bases de datos locales (datos reales / credenciales) ──────────────
-# El schema vive en database/*.sql; los .db son locales y NO se versionan.
-*.db
+# El schema vive en database/*.sql; los .db se versionar con la BD productiva.
+# *.db — INCLUIR BD en versionado (descomentado para subir BD completa)
 *.db-shm
 *.db-wal
 *.bak
