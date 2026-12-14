@@ -801,7 +801,7 @@ public interface IRepository
     /// <summary>
     /// Actualiza la RutaAtajo de un error ya insertado.
     /// </summary>
-    Task UpdateErrorRutaAtaljoAsync(long errorDiagnosticoID, string? rutaAtajo, CancellationToken ct = default);
+    Task UpdateErrorRutaAtajoAsync(long errorDiagnosticoID, string? rutaAtajo, CancellationToken ct = default);
 
     // ── Resolución de Errores (Fase 2.1) ─────────────────────────────────────
 

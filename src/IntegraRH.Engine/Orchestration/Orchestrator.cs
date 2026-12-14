@@ -416,7 +416,7 @@ public class Orchestrator
             };
             
             // Fase 2.2A: Generar atajo navegable para resolver error
-            Helpers.AtaljoGenerator.GenerarAtajo(
+            Helpers.AtajoGenerator.GenerarAtajo(
                 errorDiag,
                 ctx.LoteID,
                 ctx.InterfaceID,
@@ -424,9 +424,9 @@ public class Orchestrator
                 paso: (int)(step.OrdenPaso * 10));
             
             var errorId = await _logger.InsertErrorDiagnosticoAsync(errorDiag, ct);
-            Helpers.AtaljoGenerator.FinalizarAtajoConId(errorDiag);
+            Helpers.AtajoGenerator.FinalizarAtajoConId(errorDiag);
             // Actualizar con la URL ahora que se conoce el ID
-            await _logger.UpdateErrorRutaAtaljoAsync(errorId, errorDiag.RutaAtajo, ct);
+            await _logger.UpdateErrorRutaAtajoAsync(errorId, errorDiag.RutaAtajo, ct);
             
             _log.LogWarning("[Inbound] Completado con {Err} páginas con error de {Total}.",
                 result.PaginasError, result.TotalPaginas ?? result.PaginasOK + result.PaginasError);
@@ -507,7 +507,7 @@ public class Orchestrator
                 };
                 
                 // Fase 2.2A: Generar atajo navegable para resolver error
-                Helpers.AtaljoGenerator.GenerarAtajo(
+                Helpers.AtajoGenerator.GenerarAtajo(
                     errorDiag,
                     ctx.LoteID,
                     ctx.InterfaceID,
@@ -523,8 +523,8 @@ public class Orchestrator
                     result.BloqueosValidacion);
                 
                 var errorId = await _logger.InsertErrorDiagnosticoAsync(errorDiag, ct);
-                Helpers.AtaljoGenerator.FinalizarAtajoConId(errorDiag);
-                await _logger.UpdateErrorRutaAtaljoAsync(errorId, errorDiag.RutaAtajo, ct);
+                Helpers.AtajoGenerator.FinalizarAtajoConId(errorDiag);
+                await _logger.UpdateErrorRutaAtajoAsync(errorId, errorDiag.RutaAtajo, ct);
                 fallo = result;
             }
         }
@@ -556,7 +556,7 @@ public class Orchestrator
             };
             
             // Fase 2.2A: Generar atajo navegable para resolver error
-            Helpers.AtaljoGenerator.GenerarAtajo(
+            Helpers.AtajoGenerator.GenerarAtajo(
                 errorDiag,
                 ctx.LoteID,
                 ctx.InterfaceID,
@@ -617,7 +617,7 @@ public class Orchestrator
                 };
                 
                 // Fase 2.2A: Generar atajo navegable para resolver error
-                Helpers.AtaljoGenerator.GenerarAtajo(
+                Helpers.AtajoGenerator.GenerarAtajo(
                     errorDiag,
                     ctx.LoteID,
                     ctx.InterfaceID,
@@ -654,7 +654,7 @@ public class Orchestrator
             };
             
             // Fase 2.2A: Generar atajo navegable para resolver error
-            Helpers.AtaljoGenerator.GenerarAtajo(
+            Helpers.AtajoGenerator.GenerarAtajo(
                 errorDiag,
                 ctx.LoteID,
                 ctx.InterfaceID,

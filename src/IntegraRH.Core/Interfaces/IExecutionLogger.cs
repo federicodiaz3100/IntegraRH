@@ -191,7 +191,7 @@ public interface IExecutionLogger
     /// - StagingDataJson (snapshot del registro en staging)
     /// - CamposFaltantesJson (array JSON de campos que faltaron)
     /// - AccionRecomendada (texto para operador)
-    /// - RutaAtajo, TipoAtajo, ContextoAtaljoJson (información de navegación directa)
+    /// - RutaAtajo, TipoAtajo, ContextoAtajo_JSON (información de navegación directa)
     /// </summary>
     Task<int> InsertErrorDiagnosticoAsync(
         LogErrorDiagnostico error,
@@ -201,7 +201,7 @@ public interface IExecutionLogger
     /// Actualiza la RutaAtajo de un error ya insertado.
     /// Se usa después de insertar para asignar la URL con el ID conocido.
     /// </summary>
-    Task UpdateErrorRutaAtaljoAsync(long errorDiagnosticoID, string? rutaAtajo, CancellationToken ct = default);
+    Task UpdateErrorRutaAtajoAsync(long errorDiagnosticoID, string? rutaAtajo, CancellationToken ct = default);
 
     /// <summary>
     /// Registra cambios en la configuración del sistema (auditoría).

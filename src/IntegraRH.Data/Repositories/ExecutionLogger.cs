@@ -272,11 +272,11 @@ public class ExecutionLogger : IExecutionLogger
         return 0;
     }
 
-    public async Task UpdateErrorRutaAtaljoAsync(long errorDiagnosticoID, string? rutaAtajo, CancellationToken ct = default)
+    public async Task UpdateErrorRutaAtajoAsync(long errorDiagnosticoID, string? rutaAtajo, CancellationToken ct = default)
     {
         if (_repo is SqliteRepository sqliteRepo)
         {
-            await sqliteRepo.UpdateErrorRutaAtaljoAsync(errorDiagnosticoID, rutaAtajo, ct);
+            await sqliteRepo.UpdateErrorRutaAtajoAsync(errorDiagnosticoID, rutaAtajo, ct);
         }
     }
 

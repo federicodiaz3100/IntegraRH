@@ -401,7 +401,7 @@ CREATE TABLE Log_OutboundDespachos (
             => throw new NotSupportedException();
         public Task<int> InsertErrorDiagnosticoAsync(LogErrorDiagnostico error, CancellationToken ct = default)
             => throw new NotSupportedException();
-        public Task UpdateErrorRutaAtaljoAsync(long errorDiagnosticoID, string? rutaAtajo, CancellationToken ct = default)
+        public Task UpdateErrorRutaAtajoAsync(long errorDiagnosticoID, string? rutaAtajo, CancellationToken ct = default)
             => throw new NotSupportedException();
         public Task InsertAuditoriaConfiguracionAsync(string tablaAfectada, string operacionTipo, string registroID,
             string? camposAnterior = null, string? camposNuevo = null, string? motivo = null, CancellationToken ct = default)

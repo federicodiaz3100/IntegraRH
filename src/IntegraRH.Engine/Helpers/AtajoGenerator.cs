@@ -7,7 +7,7 @@ namespace IntegraRH.Engine.Helpers;
 /// Generador de atajos navegables basado en tipo de error y contexto disponible.
 /// Los atajos permiten redirigir al auditor a la página correcta para resolver el error.
 /// </summary>
-public static class AtaljoGenerator
+public static class AtajoGenerator
 {
     /// <summary>
     /// Genera información de atajo para un error específico.

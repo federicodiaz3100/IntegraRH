@@ -4513,7 +4513,7 @@ public partial class SqliteRepository : IRepository
     /// <summary>
     /// Actualiza la RutaAtajo de un error ya insertado.
     /// </summary>
-    public async Task UpdateErrorRutaAtaljoAsync(long errorDiagnosticoID, string? rutaAtajo, CancellationToken ct = default)
+    public async Task UpdateErrorRutaAtajoAsync(long errorDiagnosticoID, string? rutaAtajo, CancellationToken ct = default)
     {
         using var conn = CreateConnection();
         await conn.ExecuteAsync(
