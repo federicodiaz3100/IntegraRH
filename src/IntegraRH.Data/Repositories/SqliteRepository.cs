@@ -21,6 +21,12 @@ public partial class SqliteRepository : IRepository
     private readonly string _connectionString;
     private readonly ILogger<SqliteRepository>? _logger;
 
+    // Static constructor para configurar Dapper
+    static SqliteRepository()
+    {
+        // Dapper mapea automáticamente con case-insensitive en SQLite
+    }
+
     public SqliteRepository(string connectionString, ILogger<SqliteRepository>? logger = null)
     {
         _connectionString = connectionString;
@@ -352,6 +358,24 @@ public partial class SqliteRepository : IRepository
                 // Modo de ejecución del lote: 'SIMULACIÓN' en dry-run, NULL en firme/programada.
                 // Bases creadas antes de esta columna no la tienen; EnsureSchema la añade con ALTER.
                 ("ModoEjecucion", "TEXT NULL"),
+            }),
+            ("Log_ErrorDiagnostico", new[]
+            {
+                // Atajo interactivo para resolver (Fase 2): URL, tipo, contexto JSON y estado del atajo
+                // Bases creadas antes de esta versión (fase 1) no las tienen.
+                ("RutaAtajo", "TEXT NULL"),
+                ("TipoAtajo", "TEXT NULL"),
+                ("ContextoAtajo_JSON", "TEXT NULL"),
+                ("EstadoAtajo", "TEXT NULL"),
+                // Información del paso
+                ("NombrePaso", "TEXT NULL"),
+                ("Paso_OrdenEjecucion", "REAL NULL"),
+                // Codigo HTTP de respuesta (para errores de API)
+                ("HTTP_StatusCode", "INTEGER NULL"),
+                // Referencia de endpoint de origen
+                ("EndpointID_Origen", "INTEGER NULL"),
+                // Clave de negocio del registro
+                ("ClaveNegocio", "TEXT NULL"),
             }),
         };
 
@@ -3941,6 +3965,361 @@ public partial class SqliteRepository : IRepository
     }
 
     // =========================================================================
+    // HISTORIAL Y MONITOREO (Fase 5: Monitor Historial)
+    // =========================================================================
+
+    /// <inheritdoc/>
+    public async Task<List<ExecutionBatchDTO>> GetExecutionHistoryAsync(
+        int? interfaceId = null, string? estado = null, DateTime? fechaDesde = null,
+        DateTime? fechaHasta = null, int limit = 50, CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+
+        var sql = @"
+            SELECT 
+                b.LoteID,
+                b.InterfaceID,
+                i.NombreInterface,
+                b.Estado,
+                b.FechaInicio,
+                b.FechaFin,
+                b.TiempoTotal_Ms,
+                COALESCE(b.RegistrosRecibidos, 0) AS TotalRegistrosProcesados,
+                COALESCE(b.RegistrosNuevos, 0) AS RegistrosNuevos,
+                COALESCE(b.RegistrosModificados, 0) AS RegistrosModificados,
+                COALESCE(b.RegistrosSinCambios, 0) AS RegistrosSinCambios
+            FROM Log_ExecutionBatches b
+            INNER JOIN Config_Interfaces i ON b.InterfaceID = i.InterfaceID
+            WHERE 1=1
+        ";
+
+        // Filtros opcionales
+        var filtros = new List<string>();
+        var parametros = new DynamicParameters();
+
+        if (interfaceId.HasValue)
+        {
+            filtros.Add("b.InterfaceID = @interfaceId");
+            parametros.Add("@interfaceId", interfaceId.Value);
+        }
+
+        if (!string.IsNullOrEmpty(estado))
+        {
+            filtros.Add("b.Estado = @estado");
+            parametros.Add("@estado", estado);
+        }
+
+        if (fechaDesde.HasValue)
+        {
+            filtros.Add("b.FechaInicio >= @fechaDesde");
+            parametros.Add("@fechaDesde", fechaDesde.Value);
+        }
+
+        if (fechaHasta.HasValue)
+        {
+            filtros.Add("b.FechaInicio <= @fechaHasta");
+            parametros.Add("@fechaHasta", fechaHasta.Value);
+        }
+
+        if (filtros.Count > 0)
+            sql += " AND " + string.Join(" AND ", filtros);
+
+        sql += @"
+            ORDER BY b.FechaInicio DESC
+            LIMIT @limit
+        ";
+
+        parametros.Add("@limit", limit);
+
+        var rows = (await conn.QueryAsync<dynamic>(sql, parametros)).ToList();
+
+        var result = new List<ExecutionBatchDTO>();
+        foreach (var row in rows)
+        {
+            result.Add(new ExecutionBatchDTO
+            {
+                LoteID = (int)(long)row.LoteID,
+                InterfaceID = (int)(long)row.InterfaceID,
+                NombreInterface = (string)row.NombreInterface,
+                Estado = (string)row.Estado,
+                FechaInicio = DateTime.Parse((string)row.FechaInicio),
+                FechaFin = row.FechaFin != null ? DateTime.Parse((string)row.FechaFin) : null,
+                Duracion_Ms = row.TiempoTotal_Ms != null ? (int)(long)row.TiempoTotal_Ms : null,
+                TotalRegistrosProcesados = (int)(long)row.TotalRegistrosProcesados,
+                RegistrosNuevos = (int)(long)row.RegistrosNuevos,
+                RegistrosModificados = (int)(long)row.RegistrosModificados,
+                RegistrosSinCambios = (int)(long)row.RegistrosSinCambios
+            });
+        }
+
+        return result;
+    }
+
+    /// <inheritdoc/>
+    public async Task<List<ExecutionStepDTO>> GetExecutionStepsAsync(
+        long loteID, CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+
+        var sql = @"
+            SELECT 
+                StepID,
+                LoteID,
+                PasoNumero,
+                NombrePaso,
+                EstadoPaso,
+                Duracion_Ms,
+                COALESCE(RegistrosAfectados, 0) AS RegistrosAfectados,
+                HTTP_StatusCode,
+                DetalleError
+            FROM Log_ExecutionSteps
+            WHERE LoteID = @loteID
+            ORDER BY PasoNumero ASC
+        ";
+
+        var rows = (await conn.QueryAsync<dynamic>(sql, new { loteID })).ToList();
+
+        var result = new List<ExecutionStepDTO>();
+        foreach (var row in rows)
+        {
+            result.Add(new ExecutionStepDTO
+            {
+                StepID = (int)(long)row.StepID,
+                LoteID = (int)(long)row.LoteID,
+                PasoNumero = (int)(long)row.PasoNumero,
+                NombrePaso = (string)row.NombrePaso,
+                EstadoPaso = (string)row.EstadoPaso,
+                Duracion_Ms = row.Duracion_Ms != null ? (int)(long)row.Duracion_Ms : null,
+                RegistrosAfectados = (int)(long)row.RegistrosAfectados,
+                HTTP_StatusCode = row.HTTP_StatusCode != null ? (int)(long)row.HTTP_StatusCode : null,
+                DetalleError = row.DetalleError != null ? (string)row.DetalleError : null
+            });
+        }
+
+        return result;
+    }
+
+    /// <inheritdoc/>
+    public async Task<List<string>> GetMotorLogAsync(long loteID, int maxLines = 50, CancellationToken ct = default)
+    {
+        var result = new List<string>();
+
+        try
+        {
+            // Ruta del archivo engine.log
+            string basePath = AppContext.BaseDirectory;
+            
+            string engineLogPath = Path.Combine(basePath, "..\\..\\..\\engine-alta\\logs\\engine.log");
+            engineLogPath = Path.GetFullPath(engineLogPath);
+
+            // Si no existe, intentar con otra ruta conocida
+            if (!File.Exists(engineLogPath))
+            {
+                engineLogPath = Path.Combine(AppContext.BaseDirectory, "engine.log");
+            }
+
+            // Si aún no existe, retornar mensaje informativo
+            if (!File.Exists(engineLogPath))
+            {
+                result.Add("[INFORMACION] Los logs del motor no están disponibles en archivo.");
+                result.Add("[INFORMACION] El motor está escribiendo solo a consola/debug.");
+                result.Add("[INFORMACION] Este lote falló en inicialización (Paso 0 / INICIO_LOTE).");
+                result.Add("[RECOMENDACION] Causas posibles:");
+                result.Add("  - Problemas de conectividad");
+                result.Add("  - Error de tenant o autenticación");
+                result.Add("  - Validación inicial fallida");
+                result.Add("  - Revisar configuración de la interfaz");
+                return result;
+            }
+
+            // Leer el archivo completo (últimas líneas)
+            using (var fileStream = new FileStream(engineLogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var reader = new StreamReader(fileStream, Encoding.UTF8))
+            {
+                string? line;
+                var allLines = new List<string>();
+                
+                // Leer todas las líneas
+                while ((line = await reader.ReadLineAsync()) != null)
+                {
+                    // Filtrar líneas que contienen el LoteID
+                    if (line.Contains($"[Lote #{loteID}]", StringComparison.OrdinalIgnoreCase) ||
+                        line.Contains($"LoteID={loteID}", StringComparison.OrdinalIgnoreCase) ||
+                        line.Contains($"LoteID: {loteID}", StringComparison.OrdinalIgnoreCase))
+                    {
+                        allLines.Add(line);
+                    }
+                }
+
+                // Retornar las últimas N líneas (maxLines)
+                if (allLines.Count > maxLines)
+                {
+                    result = allLines.Skip(allLines.Count - maxLines).ToList();
+                }
+                else
+                {
+                    result = allLines;
+                }
+
+                // Si no encontró líneas, avisar
+                if (result.Count == 0)
+                {
+                    result.Add("[INFO] No hay registros específicos para este lote en el log del motor.");
+                    result.Add("[INFO] Esto es normal para errores que ocurren antes de iniciar la ejecución.");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogError($"Error leyendo motor log para lote {loteID}: {ex.Message}");
+            result.Add($"[ERROR] No se pudo leer el log del motor: {ex.Message}");
+        }
+
+        return result;
+    }
+
+    /// <inheritdoc/>
+    public async Task<SourceDataSnapshot?> GetSourceDataSnapshotAsync(
+        long loteID, string? legajo, int endpointID, CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+
+        // Buscar la fila staging que coincida con loteID + endpointID
+        // Usar SELECT * es más simple que listar 200 columnas
+        var stagingData = await conn.QueryFirstOrDefaultAsync<dynamic>(
+            @"SELECT * FROM Staging_GenericData
+              WHERE LoteID = @LoteID 
+                AND EndpointID = @EndpointID
+              ORDER BY StagingID DESC
+              LIMIT 1",
+            new { LoteID = loteID, EndpointID = endpointID });
+
+        if (stagingData == null)
+            return null;
+
+        var dict = (IDictionary<string, object?>)stagingData;
+        int stagingID = Convert.ToInt32(dict["StagingID"] ?? 0);
+        string? fechaCreacionStr = dict["FechaProcesamiento"]?.ToString();
+
+        DateTime? fechaCaptura = null;
+        if (!string.IsNullOrWhiteSpace(fechaCreacionStr) && DateTime.TryParse(fechaCreacionStr, out var fc))
+            fechaCaptura = fc;
+
+        // Extraer todos los campos ValueXXX en un diccionario
+        var camposRaw = new Dictionary<string, string?>();
+        for (int i = 1; i <= 200; i++)
+        {
+            string colName = $"Value{i:D3}";
+            if (dict.TryGetValue(colName, out var val) && val != null)
+            {
+                camposRaw[colName] = val.ToString();
+            }
+        }
+
+        // Si no hay valores directos, retornar null (staging vacío)
+        if (camposRaw.Count == 0)
+            return null;
+
+        // Cargar field mappings para normalizar nombres
+        var fieldMappings = await conn.QueryAsync<dynamic>(
+            @"SELECT Nombre, NombreOrigen, Tipo, EsIdentificador, EsActivo
+              FROM Config_FieldMappings
+              WHERE EndpointID = @EndpointID AND EsActivo = 1",
+            new { EndpointID = endpointID });
+
+        var traduccionesDisponibles = new Dictionary<string, string?>();
+        var camposNormalizados = new Dictionary<string, string?>();
+
+        foreach (var fm in fieldMappings)
+        {
+            var fmDict = (IDictionary<string, object?>)fm;
+            string? nombre = fmDict["Nombre"]?.ToString();
+            string? nombreOrigen = fmDict["NombreOrigen"]?.ToString();
+            
+            if (string.IsNullOrWhiteSpace(nombre))
+                continue;
+
+            traduccionesDisponibles[nombre] = nombreOrigen;
+
+            // Intentar encontrar el valor en ValueXXX usando el NombreOrigen
+            string? valor = null;
+            if (!string.IsNullOrWhiteSpace(nombreOrigen) && camposRaw.TryGetValue(nombreOrigen, out var v))
+            {
+                valor = v;
+            }
+            
+            camposNormalizados[nombre] = valor;
+        }
+
+        // Si no hay mappings o no encontramos valores, retornar null
+        if (camposNormalizados.Count == 0)
+            return null;
+
+        // Identificar campos faltantes
+        var camposFaltantes = camposNormalizados
+            .Where(kvp => string.IsNullOrWhiteSpace(kvp.Value))
+            .Select(kvp => kvp.Key)
+            .OrderBy(x => x)
+            .ToList();
+
+        // Extraer legajo del campo normalizado
+        string? legajoExtraido = null;
+        if (camposNormalizados.TryGetValue("Legajo", out var leg))
+            legajoExtraido = leg;
+        else if (camposNormalizados.TryGetValue("ID_EMPLEADO", out var id))
+            legajoExtraido = id;
+        // Buscar cualquier campo que contenga "Legajo"
+        else
+        {
+            var legajoField = camposNormalizados.FirstOrDefault(x => 
+                x.Key.Contains("Legajo", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(x.Value));
+            if (!string.IsNullOrEmpty(legajoField.Key))
+                legajoExtraido = legajoField.Value;
+        }
+
+        // Cargar endpoint
+        var endpoint = await GetEndpointAsync(endpointID, ct);
+        string endpointNombre = "?";
+        if (endpoint != null)
+        {
+            var epDict = endpoint as dynamic;
+            if (epDict != null && epDict.Nombre != null)
+                endpointNombre = (string)epDict.Nombre;
+            else
+            {
+                var prop = endpoint.GetType().GetProperty("Nombre");
+                if (prop != null)
+                    endpointNombre = (string?)prop.GetValue(endpoint) ?? "?";
+            }
+        }
+
+        var contexto = new Dictionary<string, string?>
+        {
+            ["EndpointID"] = endpointID.ToString(),
+            ["EndpointNombre"] = endpointNombre,
+            ["LoteID"] = loteID.ToString(),
+            ["Legajo"] = legajo ?? legajoExtraido ?? "N/A"
+        };
+
+        var snapshot = new SourceDataSnapshot
+        {
+            StagingID = stagingID,
+            Legajo = legajo ?? legajoExtraido,
+            EndpointID = endpointID,
+            EndpointNombre = endpointNombre,
+            Campos = camposNormalizados,
+            CamposFaltantes = camposFaltantes,
+            TraduccionesDisponibles = traduccionesDisponibles,
+            FechaCaptura = fechaCaptura,
+            Contexto = contexto
+        };
+
+        return snapshot;
+    }
+
+    /// <summary>
+    /// Helper: extrae todos los campos de un JsonElement (flattened).
+    // =========================================================================
     // OPERACIONES ADICIONALES (llamadas desde ExecutionLogger)
     // =========================================================================
 
@@ -3989,5 +4368,677 @@ public partial class SqliteRepository : IRepository
               WHERE InterfaceID = @id",
             new { id = interfaceID,
                   Proxima = proxima.ToString("yyyy-MM-dd HH:mm:ss") });
+    }
+
+    // =========================================================================
+    // MÉTRICAS Y OBSERVABILIDAD (Fase 1: Captura Integral)
+    // =========================================================================
+
+    /// <summary>
+    /// Inserta métricas agregadas de inbound (HTTP calls).
+    /// </summary>
+    public async Task InsertInboundMetricsAsync(LogInboundMetrics metricas, CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        await conn.ExecuteAsync(
+            @"INSERT INTO Log_InboundMetrics
+              (LoteID, SistemaOrigen, TotalLlamadas, TiempoTotal_Ms, TiempoPromedio_Ms,
+               StatusCode_200, StatusCode_201, StatusCode_400, StatusCode_401, StatusCode_403,
+               StatusCode_404, StatusCode_500, StatusCode_Otros, EstadoLote, FechaCreacion)
+              VALUES (@LoteID, @SistemaOrigen, @TotalLlamadas, @TiempoTotal_Ms, @TiempoPromedio_Ms,
+                      @StatusCode_200, @StatusCode_201, @StatusCode_400, @StatusCode_401, @StatusCode_403,
+                      @StatusCode_404, @StatusCode_500, @StatusCode_Otros, @EstadoLote, datetime('now'))",
+            metricas);
+    }
+
+    /// <summary>
+    /// Inserta métricas agregadas de outbound (payloads despachados).
+    /// </summary>
+    public async Task InsertOutboundMetricsAsync(LogOutboundMetrics metricas, CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        await conn.ExecuteAsync(
+            @"INSERT INTO Log_OutboundMetrics
+              (LoteID, SistemaDestino, PayloadsPendientes, PayloadsEnviados, PayloadsError,
+               StatusCode_200, StatusCode_201, StatusCode_400, StatusCode_401, StatusCode_403,
+               StatusCode_404, StatusCode_500, StatusCode_Otros, TiempoPromedio_Ms, FechaCreacion)
+              VALUES (@LoteID, @SistemaDestino, @PayloadsPendientes, @PayloadsEnviados, @PayloadsError,
+                      @StatusCode_200, @StatusCode_201, @StatusCode_400, @StatusCode_401, @StatusCode_403,
+                      @StatusCode_404, @StatusCode_500, @StatusCode_Otros, @TiempoPromedio_Ms, datetime('now'))",
+            metricas);
+    }
+
+    /// <summary>
+    /// Inserta resumen agregado de códigos de reconciliación (C1-C7).
+    /// </summary>
+    public async Task InsertReconciliacionResumenAsync(LogReconciliacionResumen resumen, CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        await conn.ExecuteAsync(
+            @"INSERT INTO Log_ReconciliacionResumen
+              (LoteID, InterfaceID, ReconciliacionID, C1_Duplicado, C2_Missing, C3_Reconciliado,
+               C4_Deuda, C5_Desacuerdo, C6_Excepto_A, C7_Excepto_B, FechaCreacion)
+              VALUES (@LoteID, @InterfaceID, @ReconciliacionID, @C1_Duplicado, @C2_Missing, @C3_Reconciliado,
+                      @C4_Deuda, @C5_Desacuerdo, @C6_Excepto_A, @C7_Excepto_B, datetime('now'))",
+            resumen);
+    }
+
+    /// <summary>
+    /// Inserta parámetros dinámicos consumidos en el lote.
+    /// </summary>
+    public async Task InsertParametrosConsumidosAsync(List<LogParametrosConsumidos> parametros, CancellationToken ct = default)
+    {
+        if (parametros == null || parametros.Count == 0)
+            return;
+
+        using var conn = CreateConnection();
+        foreach (var p in parametros)
+        {
+            await conn.ExecuteAsync(
+                @"INSERT INTO Log_ParametrosConsumidos
+                  (LoteID, NombreParametro, ValorParametro, TipoParametro, FechaCreacion)
+                  VALUES (@LoteID, @NombreParametro, @ValorParametro, @TipoParametro, datetime('now'))",
+                p);
+        }
+    }
+
+    /// <summary>
+    /// Inserta el valor de un checkpoint (watermark) aplicado.
+    /// </summary>
+    public async Task InsertCheckpointAplicadoAsync(LogCheckpointAplicado checkpoint, CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        await conn.ExecuteAsync(
+            @"INSERT INTO Log_CheckpointAplicado
+              (LoteID, InterfaceID, NombreCheckpoint, ValorAnterior, ValorNuevo, FechaAplicacion)
+              VALUES (@LoteID, @InterfaceID, @NombreCheckpoint, @ValorAnterior, @ValorNuevo, datetime('now'))",
+            checkpoint);
+    }
+
+    /// <summary>
+    /// Inserta detalles granulares de rechazos de validación.
+    /// </summary>
+    public async Task InsertRechazoDetalleAsync(List<LogRechazoDetalle> rechazos, CancellationToken ct = default)
+    {
+        if (rechazos == null || rechazos.Count == 0)
+            return;
+
+        using var conn = CreateConnection();
+        foreach (var r in rechazos)
+        {
+            await conn.ExecuteAsync(
+                @"INSERT INTO Log_RechazoDetalle
+                  (LoteID, InterfaceID, ClaveNegocio, CampoRechazado, ReglaValidacion,
+                   ValorRecibido, ValorEsperado, Motivo, FechaCreacion)
+                  VALUES (@LoteID, @InterfaceID, @ClaveNegocio, @CampoRechazado, @ReglaValidacion,
+                          @ValorRecibido, @ValorEsperado, @Motivo, datetime('now'))",
+                r);
+        }
+    }
+
+    /// <summary>
+    /// Inserta error con contexto integral (tabla central de diagnóstico).
+    /// </summary>
+    public async Task<int> InsertErrorDiagnosticoAsync(LogErrorDiagnostico error, CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        await conn.OpenAsync(ct);
+        
+        // DEBUG: Log del valor antes de insertar
+        _logger?.LogWarning(
+            "[InsertErrorDiagnosticoAsync] ErrorID={ErrorID}, TipoError={TipoError}, ContextoAtajo_JSON={ContextoLen} chars, TipoAtajo={TipoAtajo}",
+            error.ErrorDiagnosticoID, error.TipoError, error.ContextoAtajo_JSON?.Length ?? 0, error.TipoAtajo);
+        
+        // Insert sin especificar ErrorDiagnosticoID para que SQLite lo asigne automáticamente
+        await conn.ExecuteAsync(
+            @"INSERT INTO Log_ErrorDiagnostico
+              (LoteID, InterfaceID, EndpointID_Origen, ClaveNegocio, TipoError, EstadoError,
+               StagingData_JSON, CamposFaltantes_JSON, AccionRecomendada,
+               RutaAtajo, TipoAtajo, ContextoAtajo_JSON, EstadoAtajo,
+               NombrePaso, Paso_OrdenEjecucion, HTTP_StatusCode, DetalleError, StackTrace, FechaError)
+              VALUES (@LoteID, @InterfaceID, @EndpointID_Origen, @ClaveNegocio, @TipoError, @EstadoError,
+                      @StagingDataJson, @CamposFaltantesJson, @AccionRecomendada,
+                      @RutaAtajo, @TipoAtajo, @ContextoAtajo_JSON, @EstadoAtajo,
+                      @NombrePaso, @Paso_OrdenEjecucion, @HTTP_StatusCode, @DetalleError, @StackTrace, datetime('now'))",
+            error);
+        
+        // Obtener el ID que acaba de asignarse
+        var nextId = await conn.QuerySingleAsync<int>(
+            "SELECT last_insert_rowid() as ID");
+        
+        error.ErrorDiagnosticoID = nextId;
+        return nextId;
+    }
+
+    /// <summary>
+    /// Actualiza la RutaAtajo de un error ya insertado.
+    /// </summary>
+    public async Task UpdateErrorRutaAtaljoAsync(long errorDiagnosticoID, string? rutaAtajo, CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        await conn.ExecuteAsync(
+            @"UPDATE Log_ErrorDiagnostico
+              SET RutaAtajo = @RutaAtajo
+              WHERE ErrorDiagnosticoID = @ID",
+            new { ID = errorDiagnosticoID, RutaAtajo = rutaAtajo });
+    }
+
+    /// <summary>
+    /// Inserta cambios en la configuración del sistema (auditoría).
+    /// </summary>
+    public async Task InsertAuditoriaConfiguracionAsync(
+        string tablaAfectada, string operacionTipo, string registroID,
+        string? camposAnterior, string? camposNuevo, string? motivo = null,
+        CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        await conn.ExecuteAsync(
+            @"INSERT INTO Config_AuditoriaConfiguracion
+              (TablaAfectada, OperacionTipo, RegistroID, CamposAnterior, CamposNuevo,
+               UsuarioMigracion, HostMigracion, FechaAuditoria, Motivo)
+              VALUES (@Tabla, @Operacion, @Registro, @Anterior, @Nuevo,
+                      @Usuario, @Host, datetime('now'), @Motivo)",
+            new
+            {
+                Tabla = tablaAfectada,
+                Operacion = operacionTipo,
+                Registro = registroID,
+                Anterior = camposAnterior,
+                Nuevo = camposNuevo,
+                Usuario = ObtenerUsuario(),
+                Host = Environment.MachineName,
+                Motivo = motivo
+            });
+    }
+
+    /// <summary>
+    /// DEBUG: Obtiene info de las columnas de Log_ErrorDiagnostico
+    /// </summary>
+    public async Task<List<string>> GetLogErrorDiagnosticoColumnsAsync(CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        var columns = (await conn.QueryAsync<string>(
+            "SELECT name FROM pragma_table_info('Log_ErrorDiagnostico') ORDER BY cid"))
+            .ToList();
+        return columns;
+    }
+
+    /// <summary>
+    /// Obtiene un error específico por ID.
+    /// </summary>
+    public async Task<LogErrorDiagnostico?> GetErrorDiagnosticoByIdAsync(
+        int errorId, CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        var query = @"
+            SELECT 
+                ErrorDiagnosticoID,
+                LoteID,
+                InterfaceID,
+                EndpointID_Origen,
+                ClaveNegocio,
+                TipoError,
+                EstadoError,
+                StagingData_JSON,
+                CamposFaltantes_JSON,
+                AccionRecomendada,
+                RutaAtajo,
+                TipoAtajo,
+                ContextoAtajo_JSON as ContextoAtajo_JSON,
+                EstadoAtajo,
+                NombrePaso,
+                Paso_OrdenEjecucion,
+                HTTP_StatusCode,
+                DetalleError,
+                StackTrace,
+                FechaError,
+                FechaResolucion,
+                ResueltoPor,
+                NotasResolucion,
+                DuracionMinutos
+            FROM Log_ErrorDiagnostico 
+            WHERE ErrorDiagnosticoID = @id 
+            LIMIT 1";
+        var row = await conn.QueryFirstOrDefaultAsync<LogErrorDiagnostico>(query, new { id = errorId });
+        return row;
+    }
+
+    /// <summary>
+    /// Obtiene lista de errores de diagnóstico por lote.
+    /// </summary>
+    public async Task<List<LogErrorDiagnostico>> GetErroresDiagnosticoAsync(
+        int loteID, CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        var query = @"
+            SELECT 
+                ErrorDiagnosticoID,
+                LoteID,
+                InterfaceID,
+                EndpointID_Origen,
+                ClaveNegocio,
+                TipoError,
+                EstadoError,
+                StagingData_JSON,
+                CamposFaltantes_JSON,
+                AccionRecomendada,
+                RutaAtajo,
+                TipoAtajo,
+                ContextoAtajo_JSON as ContextoAtajo_JSON,
+                EstadoAtajo,
+                NombrePaso,
+                Paso_OrdenEjecucion,
+                HTTP_StatusCode,
+                DetalleError,
+                StackTrace,
+                FechaError,
+                FechaResolucion,
+                ResueltoPor,
+                NotasResolucion,
+                DuracionMinutos
+            FROM Log_ErrorDiagnostico 
+            WHERE LoteID = @lote 
+            ORDER BY FechaError DESC";
+        var rows = (await conn.QueryAsync<LogErrorDiagnostico>(query, new { lote = loteID })).ToList();
+        return rows;
+    }
+
+    /// <summary>
+    /// Obtiene todos los errores de diagnóstico registrados.
+    /// </summary>
+    public async Task<List<LogErrorDiagnostico>> GetTodosLosErroresDiagnosticoAsync(CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        var query = @"
+            -- Errores registrados en Log_ErrorDiagnostico
+            SELECT 
+                e.ErrorDiagnosticoID,
+                e.LoteID,
+                e.InterfaceID,
+                e.EndpointID_Origen,
+                e.ClaveNegocio,
+                e.TipoError,
+                e.EstadoError,
+                e.StagingData_JSON,
+                e.CamposFaltantes_JSON,
+                e.AccionRecomendada,
+                e.RutaAtajo,
+                e.TipoAtajo,
+                e.ContextoAtajo_JSON as ContextoAtajo_JSON,
+                e.EstadoAtajo,
+                COALESCE(s.NombrePaso, 'N/A') as NombrePaso,
+                COALESCE(s.PasoNumero, 0) as Paso_OrdenEjecucion,
+                e.HTTP_StatusCode,
+                e.DetalleError,
+                e.StackTrace,
+                e.FechaError,
+                e.FechaResolucion,
+                e.ResueltoPor,
+                e.NotasResolucion,
+                e.DuracionMinutos
+            FROM Log_ErrorDiagnostico e
+            LEFT JOIN Log_ExecutionSteps s ON e.LoteID = s.LoteID 
+                AND e.Paso_OrdenEjecucion = s.PasoNumero
+            
+            UNION ALL
+            
+            -- Errores detectados en Log_ExecutionSteps sin registro en Log_ErrorDiagnostico
+            SELECT 
+                0 as ErrorDiagnosticoID,
+                s.LoteID,
+                b.InterfaceID,
+                NULL as EndpointID_Origen,
+                NULL as ClaveNegocio,
+                'ERROR_STEP' as TipoError,
+                'EN_VIVO' as EstadoError,
+                NULL as StagingData_JSON,
+                NULL as CamposFaltantes_JSON,
+                'Revisar paso fallido' as AccionRecomendada,
+                NULL as RutaAtajo,
+                NULL as TipoAtajo,
+                NULL as ContextoAtajo_JSON,
+                NULL as EstadoAtajo,
+                s.NombrePaso,
+                s.PasoNumero as Paso_OrdenEjecucion,
+                NULL as HTTP_StatusCode,
+                s.DetalleError,
+                NULL as StackTrace,
+                s.FechaInicio as FechaError,
+                NULL as FechaResolucion,
+                NULL as ResueltoPor,
+                NULL as NotasResolucion,
+                NULL as DuracionMinutos
+            FROM Log_ExecutionSteps s
+            INNER JOIN Log_ExecutionBatches b ON s.LoteID = b.LoteID
+            WHERE s.EstadoPaso IN ('CON_ERRORES', 'FALLIDO')
+                AND NOT EXISTS (
+                    SELECT 1 FROM Log_ErrorDiagnostico e 
+                    WHERE e.LoteID = s.LoteID 
+                    AND e.Paso_OrdenEjecucion = s.PasoNumero
+                )
+            
+            UNION ALL
+            
+            -- Lotes con estado FALLIDO a nivel batch, sin ErrorDiagnostico registrado
+            SELECT 
+                0 as ErrorDiagnosticoID,
+                b.LoteID,
+                b.InterfaceID,
+                NULL as EndpointID_Origen,
+                NULL as ClaveNegocio,
+                'ERROR_BATCH' as TipoError,
+                'EN_VIVO' as EstadoError,
+                NULL as StagingData_JSON,
+                NULL as CamposFaltantes_JSON,
+                'Revisar lote fallido' as AccionRecomendada,
+                NULL as RutaAtajo,
+                NULL as TipoAtajo,
+                NULL as ContextoAtajo_JSON,
+                NULL as EstadoAtajo,
+                'N/A' as NombrePaso,
+                0 as Paso_OrdenEjecucion,
+                NULL as HTTP_StatusCode,
+                'Lote marcado como FALLIDO sin registro de error en pasos' as DetalleError,
+                NULL as StackTrace,
+                b.FechaInicio as FechaError,
+                NULL as FechaResolucion,
+                NULL as ResueltoPor,
+                NULL as NotasResolucion,
+                NULL as DuracionMinutos
+            FROM Log_ExecutionBatches b
+            WHERE b.Estado = 'FALLIDO'
+                AND NOT EXISTS (
+                    SELECT 1 FROM Log_ErrorDiagnostico e 
+                    WHERE e.LoteID = b.LoteID
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM Log_ExecutionSteps s 
+                    WHERE s.LoteID = b.LoteID 
+                    AND s.EstadoPaso IN ('CON_ERRORES', 'FALLIDO')
+                )
+            
+            ORDER BY FechaError DESC";
+        
+        var rows = (await conn.QueryAsync<LogErrorDiagnostico>(query)).ToList();
+        
+        // Agrupar por LoteID: preferir registros con ErrorDiagnosticoID > 0
+        return rows.GroupBy(r => r.LoteID)
+                   .Select(g => g.OrderBy(x => x.ErrorDiagnosticoID == 0 ? 1 : 0).First())
+                   .OrderByDescending(x => x.FechaError)
+                   .ToList();
+    }
+
+    // ── Resolución de Errores (Fase 2.1) ─────────────────────────────────────
+
+    /// <summary>
+    /// Marca un error como resuelto con auditor, notas y duración.
+    /// </summary>
+    public async Task<bool> UpdateErrorResueltoAsync(
+        long errorDiagnosticoID, 
+        string auditor, 
+        string? notas, 
+        CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        var query = @"
+UPDATE Log_ErrorDiagnostico 
+SET FechaResolucion = datetime('now'),
+    ResueltoPor = @auditor,
+    NotasResolucion = @notas,
+    DuracionMinutos = CAST((julianday(datetime('now')) - julianday(FechaError)) * 24 * 60 AS INTEGER)
+WHERE ErrorDiagnosticoID = @id";
+        var result = await conn.ExecuteAsync(query, new { id = errorDiagnosticoID, auditor, notas });
+        return result > 0;
+    }
+
+    /// <summary>
+    /// Obtiene errores no resueltos (FechaResolucion IS NULL).
+    /// </summary>
+    public async Task<List<LogErrorDiagnostico>> GetErroresNoResueltosAsync(CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        var query = @"
+            SELECT 
+                ErrorDiagnosticoID,
+                LoteID,
+                InterfaceID,
+                EndpointID_Origen,
+                ClaveNegocio,
+                TipoError,
+                EstadoError,
+                StagingData_JSON,
+                CamposFaltantes_JSON,
+                AccionRecomendada,
+                RutaAtajo,
+                TipoAtajo,
+                ContextoAtajo_JSON as ContextoAtajo_JSON,
+                EstadoAtajo,
+                NombrePaso,
+                Paso_OrdenEjecucion,
+                HTTP_StatusCode,
+                DetalleError,
+                StackTrace,
+                FechaError,
+                FechaResolucion,
+                ResueltoPor,
+                NotasResolucion,
+                DuracionMinutos
+            FROM Log_ErrorDiagnostico 
+            WHERE FechaResolucion IS NULL 
+            ORDER BY FechaError DESC";
+        var rows = (await conn.QueryAsync<LogErrorDiagnostico>(query)).ToList();
+        return rows;
+    }
+
+    /// <summary>
+    /// Obtiene errores resueltos (FechaResolucion IS NOT NULL).
+    /// </summary>
+    public async Task<List<LogErrorDiagnostico>> GetErroresResueltosAsync(CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        var query = @"
+            SELECT 
+                ErrorDiagnosticoID,
+                LoteID,
+                InterfaceID,
+                EndpointID_Origen,
+                ClaveNegocio,
+                TipoError,
+                EstadoError,
+                StagingData_JSON,
+                CamposFaltantes_JSON,
+                AccionRecomendada,
+                RutaAtajo,
+                TipoAtajo,
+                ContextoAtajo_JSON as ContextoAtajo_JSON,
+                EstadoAtajo,
+                NombrePaso,
+                Paso_OrdenEjecucion,
+                HTTP_StatusCode,
+                DetalleError,
+                StackTrace,
+                FechaError,
+                FechaResolucion,
+                ResueltoPor,
+                NotasResolucion,
+                DuracionMinutos
+            FROM Log_ErrorDiagnostico 
+            WHERE FechaResolucion IS NOT NULL 
+            ORDER BY FechaResolucion DESC";
+        var rows = (await conn.QueryAsync<LogErrorDiagnostico>(query)).ToList();
+        return rows;
+    }
+
+    /// <summary>
+    /// Calcula duración promedia entre FechaError y FechaResolucion para errores resueltos.
+    /// </summary>
+    public async Task<double?> GetDuracionPromediaAsync(CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        var query = @"
+SELECT AVG(CAST((julianday(FechaResolucion) - julianday(FechaError)) * 24 * 60 AS REAL)) AS PromeidoMinutos
+FROM Log_ErrorDiagnostico 
+WHERE FechaResolucion IS NOT NULL";
+        var result = await conn.QueryFirstOrDefaultAsync<double?>(query);
+        return result;
+    }
+
+    /// <summary>
+    /// Obtiene métricas inbound por lote.
+    /// </summary>
+    public async Task<LogInboundMetrics?> GetMetricasInboundAsync(
+        int loteID, CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        return await conn.QueryFirstOrDefaultAsync<LogInboundMetrics>(
+            "SELECT * FROM Log_InboundMetrics WHERE LoteID = @lote",
+            new { lote = loteID });
+    }
+
+    /// <summary>
+    /// Obtiene métricas outbound por lote.
+    /// </summary>
+    public async Task<LogOutboundMetrics?> GetMetricasOutboundAsync(
+        int loteID, CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        return await conn.QueryFirstOrDefaultAsync<LogOutboundMetrics>(
+            "SELECT * FROM Log_OutboundMetrics WHERE LoteID = @lote",
+            new { lote = loteID });
+    }
+
+    /// <summary>
+    /// Obtiene resumen de reconciliación (códigos C1-C7) para un lote.
+    /// </summary>
+    public async Task<List<LogReconciliacionResumen>> GetReconciliacionResumenAsync(
+        int loteID, CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        return (await conn.QueryAsync<LogReconciliacionResumen>(
+            "SELECT * FROM Log_ReconciliacionResumen WHERE LoteID = @lote",
+            new { lote = loteID })).ToList();
+    }
+
+    /// <summary>
+    /// Obtiene parámetros consumidos en un lote.
+    /// </summary>
+    public async Task<List<LogParametrosConsumidos>> GetParametrosConsumidosAsync(
+        int loteID, CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        return (await conn.QueryAsync<LogParametrosConsumidos>(
+            "SELECT * FROM Log_ParametrosConsumidos WHERE LoteID = @lote ORDER BY FechaCreacion",
+            new { lote = loteID })).ToList();
+    }
+
+    /// <summary>
+    /// Obtiene checkpoints aplicados en un lote.
+    /// </summary>
+    public async Task<List<LogCheckpointAplicado>> GetCheckpointsAplicadosAsync(
+        int loteID, CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        return (await conn.QueryAsync<LogCheckpointAplicado>(
+            "SELECT * FROM Log_CheckpointAplicado WHERE LoteID = @lote ORDER BY FechaAplicacion",
+            new { lote = loteID })).ToList();
+    }
+
+    /// <summary>
+    /// Obtiene detalles de rechazos de validación para un lote.
+    /// </summary>
+    public async Task<List<LogRechazoDetalle>> GetRechazosDetalleAsync(
+        int loteID, CancellationToken ct = default)
+    {
+        using var conn = CreateConnection();
+        return (await conn.QueryAsync<LogRechazoDetalle>(
+            "SELECT * FROM Log_RechazoDetalle WHERE LoteID = @lote ORDER BY CampoRechazado, ReglaValidacion",
+            new { lote = loteID })).ToList();
+    }
+
+    private static string ObtenerUsuario()
+    {
+        var dom = Environment.UserDomainName;
+        var usr = Environment.UserName;
+        return string.IsNullOrEmpty(dom) ? usr : $"{dom}\\{usr}";
+    }
+
+    // ════════════════════════════════════════════════════════════════════════════
+    // ░ ACCIONES CORRECTIVAS (Corrective Actions) ░
+    // ════════════════════════════════════════════════════════════════════════════
+
+    /// <summary>
+    /// Actualiza el valor de un campo en staging para un lote.
+    /// </summary>
+    public async Task UpdateStagingFieldAsync(long loteID, string campo, string nuevoValor, CancellationToken ct = default)
+    {
+        const string sql = @"
+            UPDATE Staging_AtributosLote
+            SET ValorAtributo = @nuevoValor
+            WHERE LoteID = @loteID
+              AND NombreCampo = @campo";
+
+        using var conn = new SqliteConnection(_connectionString);
+        await conn.OpenAsync(ct);
+        await conn.ExecuteAsync(sql, new { loteID, campo, nuevoValor });
+    }
+
+    /// <summary>
+    /// Crea un nuevo mapeo de transformación en Config_TransformMappings.
+    /// </summary>
+    public async Task CrearTransformMappingAsync(
+        int interfaceID,
+        string campoOrigen,
+        string campoDestino,
+        string? transformacion = null,
+        CancellationToken ct = default)
+    {
+        const string sql = @"
+            INSERT INTO Config_TransformMappings
+            (InterfaceID, NombreCampoOrigen, NombreCampoDestino, Transformacion, Orden, EsClaveConsolidacion, Obligatorio)
+            VALUES (@interfaceID, @campoOrigen, @campoDestino, @transformacion, 
+                    (SELECT COALESCE(MAX(Orden), 0) + 1 FROM Config_TransformMappings WHERE InterfaceID = @interfaceID),
+                    0, 1)";
+
+        using var conn = new SqliteConnection(_connectionString);
+        await conn.OpenAsync(ct);
+        await conn.ExecuteAsync(sql, new { interfaceID, campoOrigen, campoDestino, transformacion });
+    }
+
+    /// <summary>
+    /// Agrega una equivalencia de código a Config_CodigoEquivalencias.
+    /// </summary>
+    public async Task AgregarCodigoEquivalenciaAsync(
+        string dominio,
+        string codigoOrigen,
+        string codigoDestino,
+        string tenant = "DEFAULT",
+        CancellationToken ct = default)
+    {
+        const string sql = @"
+            INSERT OR IGNORE INTO Config_CodigoEquivalencias
+            (Dominio, Tenant, CodigoOrigen, CodigoDestino, Activo, FechaCreacion)
+            VALUES (@dominio, @tenant, @codigoOrigen, @codigoDestino, 1, datetime('now'))";
+
+        using var conn = new SqliteConnection(_connectionString);
+        await conn.OpenAsync(ct);
+        await conn.ExecuteAsync(sql, new { dominio, tenant, codigoOrigen, codigoDestino });
+    }
+
+    /// <summary>
+    /// Marca un step para reintento (reseteando su estado a PENDIENTE).
+    /// </summary>
+    public async Task MarcarStepParaReintento(long loteID, long stepID, CancellationToken ct = default)
+    {
+        const string sql = @"
+            UPDATE Log_ExecutionSteps
+            SET EstadoPaso = 'PENDIENTE', 
+                FechaInicio = NULL,
+                FechaFin = NULL,
+                DetalleError = NULL
+            WHERE LoteID = @loteID AND StepID = @stepID";
+
+        using var conn = new SqliteConnection(_connectionString);
+        await conn.OpenAsync(ct);
+        await conn.ExecuteAsync(sql, new { loteID, stepID });
     }
 }

@@ -1,0 +1,111 @@
+@page "/estructuras/dominios"
+@using IntegraRH.Core.Interfaces
+@using IntegraRH.Core.Models
+@inject IRepository Repo
+<PageTitle>Estructuras - Dominios — IntegraRH</PageTitle>
+<ModoDevGuard />
+<div class="mb-4">
+    <h1><i class="bi bi-columns me-2 text-info"></i>Estructuras - Dominios</h1>
+    <p class="text-muted small">Mapee códigos lógicos a su IdTypeStructure de Visma y fuente SSFF.</p>
+</div>
+@if (_loading)
+{
+    <div class="d-flex align-items-center gap-2 text-muted">
+        <div class="spinner-border spinner-border-sm"></div>
+        <span>Cargando...</span>
+    </div>
+}
+else
+{
+    <div class="card border-0 shadow-sm">
+        <div class="card-body">
+            @if (!string.IsNullOrEmpty(_error))
+            {
+                <div class="alert alert-danger">@_error</div>
+            }
+            <p class="text-muted small mb-3">Seleccione un tenant para ver su configuración de dominios.</p>
+            <div class="mb-3">
+                <label class="form-label">Tenant</label>
+                <select class="form-select" @onchange="OnTenantSelected">
+                    <option value="">– Seleccionar –</option>
+                    @foreach (var t in _tenants)
+                    {
+                        <option value="@t.TenantCode">@t.TenantCode</option>
+                    }
+                </select>
+            </div>
+            @if (!string.IsNullOrEmpty(_selectedTenant))
+            {
+                <div class="mt-4">
+                    <h6 class="mb-3">Dominios para <strong>@_selectedTenant</strong></h6>
+                    @if (_dominios.Count == 0)
+                    {
+                        <p class="text-muted small">No hay dominios configurados.</p>
+                    }
+                    else
+                    {
+                        <table class="table table-sm mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Código</th>
+                                    <th>Rol</th>
+                                    <th>IdTypeStructure</th>
+                                    <th>Campo Origen</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var d in _dominios)
+                                {
+                                    <tr>
+                                        <td><strong>@d.Codigo</strong></td>
+                                        <td><span class="badge bg-secondary">@d.Rol</span></td>
+                                        <td>@(d.IdTypeStructure?.ToString() ?? "–")</td>
+                                        <td class="small">@d.CampoOrigen</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+}
+@code {
+    private bool _loading = true;
+    private string _error = "";
+    private string _selectedTenant = "";
+    private List<TenantRow> _tenants = new();
+    private List<EstructuraDominioConfig> _dominios = new();
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _tenants = (await Repo.GetTenantsAsync()).ToList();
+            _loading = false;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+            _loading = false;
+        }
+    }
+    private async Task OnTenantSelected(ChangeEventArgs e)
+    {
+        try
+        {
+            _error = "";
+            _selectedTenant = (string?)e.Value ?? "";
+            if (string.IsNullOrEmpty(_selectedTenant))
+            {
+                _dominios.Clear();
+                return;
+            }
+            _dominios = (await Repo.GetEstructurasDominiosAsync(_selectedTenant)).ToList();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+    }
+}

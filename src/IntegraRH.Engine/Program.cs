@@ -22,6 +22,16 @@ builder.Services.AddWindowsService(options =>
 builder.Logging.ClearProviders();
 builder.Logging.AddConsole();
 
+// Agregar logging a archivo usando FileLoggerProvider simple
+var logsPath = Path.Combine(AppContext.BaseDirectory, "logs");
+if (!Directory.Exists(logsPath))
+    Directory.CreateDirectory(logsPath);
+
+var logFilePath = Path.Combine(logsPath, "engine.log");
+
+// Usar SimpleFileLogger (implementación custom si no existe AddFile)
+builder.Logging.AddProvider(new FileLoggerProvider(logFilePath));
+
 // EventLog solo existe en Windows. El Engine se distribuye como Windows Service;
 // el guard OperatingSystem.IsWindows() garantiza en runtime que este bloque solo
 // corre en Windows, por lo que es seguro.
@@ -245,5 +255,68 @@ static async Task RunFieldsAsync(IHost host, string[] args)
         log.LogError(ex, "[Fields] Falló: {Msg}", ex.Message);
         Console.WriteLine($"\nERROR: {ex.Message}");
         Environment.ExitCode = 1;
+    }
+}
+
+
+// ── FileLoggerProvider: implementación simple para logging a archivo ──────────
+public class FileLoggerProvider : ILoggerProvider
+{
+    private readonly string _filePath;
+    private readonly object _lock = new();
+
+    public FileLoggerProvider(string filePath)
+    {
+        _filePath = filePath;
+    }
+
+    public ILogger CreateLogger(string categoryName)
+    {
+        return new FileLogger(_filePath, categoryName, _lock);
+    }
+
+    public void Dispose()
+    {
+    }
+}
+
+public class FileLogger : ILogger
+{
+    private readonly string _filePath;
+    private readonly string _categoryName;
+    private readonly object _lock;
+
+    public FileLogger(string filePath, string categoryName, object lockObj)
+    {
+        _filePath = filePath;
+        _categoryName = categoryName;
+        _lock = lockObj;
+    }
+
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+    public bool IsEnabled(LogLevel logLevel) => true;
+
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+    {
+        if (!IsEnabled(logLevel))
+            return;
+
+        var message = formatter(state, exception);
+        var logEntry = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [{logLevel}] [{_categoryName}] {message}";
+
+        if (exception != null)
+            logEntry += $"\n{exception}";
+
+        lock (_lock)
+        {
+            try
+            {
+                File.AppendAllText(_filePath, logEntry + Environment.NewLine);
+            }
+            catch
+            {
+                // Si no se puede escribir al archivo, simplemente ignorar
+            }
+        }
     }
 }

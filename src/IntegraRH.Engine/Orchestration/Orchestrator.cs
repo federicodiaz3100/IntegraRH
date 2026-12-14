@@ -390,7 +390,7 @@ public class Orchestrator
 
         var result = await _pagination.IngestAsync(
             ctx, step.EndpointID_Inbound.Value, step.TenantId, step.ModoIncremental,
-            step.BodyTemplate, pasoBase: step.OrdenPaso * 10,
+            step.BodyTemplate, pasoBase: (int)(step.OrdenPaso * 10),
             tenantHeaderNombre: step.TenantHeaderNombre, ct: ct);
         ctx.TotalRegistros += result.TotalRegistros;
         ctx.Auditoria = ctx.Auditoria.Sumar(result.Auditoria); // desglose acumulado del lote
@@ -399,6 +399,35 @@ public class Orchestrator
         if (result.TieneErrores)
         {
             ctx.HuboErroresIngest = true;
+            
+            // Task #8: Capturar error en Log_ErrorDiagnostico
+            var errorDiag = new LogErrorDiagnostico
+            {
+                LoteID = ctx.LoteID,
+                InterfaceID = ctx.InterfaceID,
+                EndpointID_Origen = step.EndpointID_Inbound.Value,
+                TipoError = "INBOUND_FALLO",
+                EstadoError = "EN_VIVO",
+                DetalleError = $"Ingest completó con {result.PaginasError} página(s) con error de {result.TotalPaginas ?? result.PaginasOK + result.PaginasError}",
+                NombrePaso = $"INBOUND_DISPATCH",
+                Paso_OrdenEjecucion = step.OrdenPaso * 10,
+                FechaError = DateTime.UtcNow,
+                AccionRecomendada = "Revisar logs del endpoint de origen para detalles de error en ingest"
+            };
+            
+            // Fase 2.2A: Generar atajo navegable para resolver error
+            Helpers.AtaljoGenerator.GenerarAtajo(
+                errorDiag,
+                ctx.LoteID,
+                ctx.InterfaceID,
+                endpointID: step.EndpointID_Inbound,
+                paso: (int)(step.OrdenPaso * 10));
+            
+            var errorId = await _logger.InsertErrorDiagnosticoAsync(errorDiag, ct);
+            Helpers.AtaljoGenerator.FinalizarAtajoConId(errorDiag);
+            // Actualizar con la URL ahora que se conoce el ID
+            await _logger.UpdateErrorRutaAtaljoAsync(errorId, errorDiag.RutaAtajo, ct);
+            
             _log.LogWarning("[Inbound] Completado con {Err} páginas con error de {Total}.",
                 result.PaginasError, result.TotalPaginas ?? result.PaginasOK + result.PaginasError);
         }
@@ -459,7 +488,45 @@ public class Orchestrator
             // Se guarda el fallo en vez de lanzarlo acá: el throw dentro del try era capturado
             // por el propio catch, que re-finalizaba el paso sin detalle y borraba el
             // DetalleError recién escrito. El paso quedaba ERROR "mudo" en /logs/{lote}.
-            if (!result.Exitoso) fallo = result;
+            // Task #8: Capturar TODOS los casos de error/warning en Log_ErrorDiagnostico:
+            // - result.Exitoso = false (ERROR)
+            // - result.BloqueosValidacion > 0 (CON_ERRORES/warnings)
+            if ((!result.Exitoso || result.BloqueosValidacion > 0) && !result.Omitido)
+            {
+                var errorDiag = new LogErrorDiagnostico
+                {
+                    LoteID = ctx.LoteID,
+                    InterfaceID = ctx.InterfaceID,
+                    TipoError = !result.Exitoso ? "TRANSFORM_FALLO" : "TRANSFORM_FALLO",
+                    EstadoError = "EN_VIVO",
+                    DetalleError = result.DetalleError ?? $"Transform devolvió {(result.BloqueosValidacion > 0 ? "con bloqueos de validación" : "estado fallido")}",
+                    NombrePaso = $"TRANSFORM_{step.TransformHandler}",
+                    Paso_OrdenEjecucion = (int?)(step.OrdenPaso * 10),
+                    FechaError = DateTime.UtcNow,
+                    AccionRecomendada = $"Revisar handler de transform '{step.TransformHandler}' — {(result.BloqueosValidacion > 0 ? $"{result.BloqueosValidacion} bloqueos de validación encontrados" : "verificar reglas de validación y datos de entrada")}"
+                };
+                
+                // Fase 2.2A: Generar atajo navegable para resolver error
+                Helpers.AtaljoGenerator.GenerarAtajo(
+                    errorDiag,
+                    ctx.LoteID,
+                    ctx.InterfaceID,
+                    paso: (int?)(step.OrdenPaso * 10),
+                    bloqueosValidacion: result.BloqueosValidacion,
+                    detalleRaiz: result.DetalleError);
+                
+                // DEBUG: Verificar que ContextoAtaljoJson se asignó
+                _log.LogInformation(
+                    "[Transform] ErrorDiag after GenerarAtajo: TipoAtajo={TipoAtajo}, ContextoAtajo_JSON={ContextoLen} chars, bloqueosValidacion={BloqueosValidacion}",
+                    errorDiag.TipoAtajo,
+                    errorDiag.ContextoAtajo_JSON?.Length ?? 0,
+                    result.BloqueosValidacion);
+                
+                var errorId = await _logger.InsertErrorDiagnosticoAsync(errorDiag, ct);
+                Helpers.AtaljoGenerator.FinalizarAtajoConId(errorDiag);
+                await _logger.UpdateErrorRutaAtaljoAsync(errorId, errorDiag.RutaAtajo, ct);
+                fallo = result;
+            }
         }
         catch (AltaIdPendienteException ex) when (ctx.EsSimulacion)
         {
@@ -473,6 +540,30 @@ public class Orchestrator
         }
         catch (Exception ex)
         {
+            // Task #8: Capturar error en Log_ErrorDiagnostico antes de finalizar paso
+            var errorDiag = new LogErrorDiagnostico
+            {
+                LoteID = ctx.LoteID,
+                InterfaceID = ctx.InterfaceID,
+                TipoError = "TRANSFORM_FALLO",
+                EstadoError = "EN_VIVO",
+                DetalleError = ex.Message,
+                StackTrace = ex.StackTrace,
+                NombrePaso = $"TRANSFORM_{step.TransformHandler}",
+                Paso_OrdenEjecucion = (int?)(step.OrdenPaso * 10),
+                FechaError = DateTime.UtcNow,
+                AccionRecomendada = $"Revisar handler de transform '{step.TransformHandler}' — verificar reglas de validación"
+            };
+            
+            // Fase 2.2A: Generar atajo navegable para resolver error
+            Helpers.AtaljoGenerator.GenerarAtajo(
+                errorDiag,
+                ctx.LoteID,
+                ctx.InterfaceID,
+                paso: (int?)(step.OrdenPaso * 10));
+            
+            await _logger.InsertErrorDiagnosticoAsync(errorDiag, ct);
+            
             // Excepción real del handler: el paso aún no está finalizado, así que esta escrita
             // es la única y puede llevar el mensaje (como hacen inbound/outbound).
             await _logger.FinalizarPasoAsync(stepID, "ERROR", detalleError: ex.Message, ct: ct);
@@ -507,7 +598,34 @@ public class Orchestrator
             // Payloads sin entregar (REINTENTO/ERROR): el lote NO está "completo" del todo; se
             // marca para elevar el estado final a CON_ERRORES (no COMPLETADO en verde).
             if (falloResumen is not null)
+            {
                 ctx.HuboErroresOutbound = true;
+                
+                // Task #8: Capturar error en Log_ErrorDiagnostico cuando hay fallos en dispatch
+                var errorDiag = new LogErrorDiagnostico
+                {
+                    LoteID = ctx.LoteID,
+                    InterfaceID = ctx.InterfaceID,
+                    EndpointID_Origen = step.EndpointID_Outbound.Value,
+                    TipoError = "OUTBOUND_PARCIAL",
+                    EstadoError = "EN_VIVO",
+                    DetalleError = falloResumen,
+                    NombrePaso = "OUTBOUND_DISPATCH",
+                    Paso_OrdenEjecucion = (int?)(step.OrdenPaso * 10),
+                    FechaError = DateTime.UtcNow,
+                    AccionRecomendada = "Revisar payloads con estado ERROR/REINTENTO en la cola de salida"
+                };
+                
+                // Fase 2.2A: Generar atajo navegable para resolver error
+                Helpers.AtaljoGenerator.GenerarAtajo(
+                    errorDiag,
+                    ctx.LoteID,
+                    ctx.InterfaceID,
+                    endpointID: step.EndpointID_Outbound,
+                    paso: (int?)(step.OrdenPaso * 10));
+                
+                await _logger.InsertErrorDiagnosticoAsync(errorDiag, ct);
+            }
 
             // Embudo del paso de salida: payloads encontrados en cola vs. entregados.
             // Si quedaron payloads sin entregar (REINTENTO/ERROR), el paso NO es un éxito limpio:
@@ -519,6 +637,32 @@ public class Orchestrator
         }
         catch (Exception ex)
         {
+            // Task #8: Capturar error en Log_ErrorDiagnostico antes de finalizar paso
+            var errorDiag = new LogErrorDiagnostico
+            {
+                LoteID = ctx.LoteID,
+                InterfaceID = ctx.InterfaceID,
+                EndpointID_Origen = step.EndpointID_Outbound.Value,
+                TipoError = "OUTBOUND_FALLO",
+                EstadoError = "EN_VIVO",
+                DetalleError = ex.Message,
+                StackTrace = ex.StackTrace,
+                NombrePaso = "OUTBOUND_DISPATCH",
+                Paso_OrdenEjecucion = (int?)(step.OrdenPaso * 10),
+                FechaError = DateTime.UtcNow,
+                AccionRecomendada = "Revisar configuración del endpoint destino y conectividad"
+            };
+            
+            // Fase 2.2A: Generar atajo navegable para resolver error
+            Helpers.AtaljoGenerator.GenerarAtajo(
+                errorDiag,
+                ctx.LoteID,
+                ctx.InterfaceID,
+                endpointID: step.EndpointID_Outbound,
+                paso: (int?)(step.OrdenPaso * 10));
+            
+            await _logger.InsertErrorDiagnosticoAsync(errorDiag, ct);
+            
             await _logger.FinalizarPasoAsync(stepID, "ERROR", detalleError: ex.Message, ct: ct);
             throw;
         }

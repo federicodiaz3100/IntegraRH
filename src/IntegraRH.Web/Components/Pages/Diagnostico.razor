@@ -1,0 +1,463 @@
+@page "/diagnostico"
+@using IntegraRH.Core.Interfaces
+@using IntegraRH.Core.Models
+@inject IRepository Repo
+@implements IDisposable
+
+<PageTitle>Diagnóstico de Errores — IntegraRH</PageTitle>
+
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h1>
+        <i class="bi bi-bug-fill me-2 text-danger"></i>Diagnóstico de Errores
+    </h1>
+    <button class="btn btn-outline-primary btn-sm" @onclick="Refresh">
+        <i class="bi bi-arrow-clockwise me-1"></i>Actualizar
+    </button>
+</div>
+
+<!-- Filtro por Lote -->
+<div class="card border-0 shadow-sm mb-4">
+    <div class="card-body">
+        <div class="row g-3">
+            <div class="col-md-6">
+                <label class="form-label small fw-bold">Filtrar por Lote ID</label>
+                <input type="text" class="form-control form-control-sm" 
+                       @bind="_filtroPorLote" placeholder="Escribir LoteID..."
+                       @bind:after="FiltrarErrores" />
+            </div>
+            <div class="col-md-6">
+                <label class="form-label small fw-bold">Filtrar por Tipo de Error</label>
+                <select class="form-select form-select-sm" @bind="_filtroPorTipo" @bind:after="FiltrarErrores">
+                    <option value="">-- Todos los tipos --</option>
+                    @foreach (var tipo in _tiposDisponibles.OrderBy(x => x))
+                    {
+                        <option value="@tipo">@tipo</option>
+                    }
+                </select>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Lista de Errores -->
+@if (_loading)
+{
+    <div class="d-flex align-items-center gap-2 text-muted">
+        <div class="spinner-border spinner-border-sm"></div>
+        <span>Cargando errores...</span>
+    </div>
+}
+else if (!string.IsNullOrEmpty(_errorCarga))
+{
+    <div class="alert alert-danger border-0 shadow-sm">
+        <i class="bi bi-exclamation-circle me-2"></i>
+        <strong>Error:</strong> @_errorCarga
+    </div>
+}
+else
+{
+    @if (!_erroresFiltrados.Any())
+    {
+        <div class="alert alert-success border-0 shadow-sm">
+            <i class="bi bi-check-circle me-2"></i>
+            No hay errores registrados.
+        </div>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="table table-hover table-sm border-top">
+                <thead class="table-light">
+                    <tr>
+                        <th style="width: 10%;">Lote ID</th>
+                        <th style="width: 20%;">Interfaz</th>
+                        <th style="width: 15%;">Tipo de Error</th>
+                        <th style="width: 15%;">Estado</th>
+                        <th style="width: 10%;">Paso</th>
+                        <th style="width: 30%;">Detalle</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var error in _erroresFiltrados)
+                    {
+                        <tr>
+                            <td>
+                                <span class="badge bg-info">@error.LoteID</span>
+                            </td>
+                            <td>
+                                <small>InterfaceID #@error.InterfaceID</small>
+                            </td>
+                            <td>
+                                <span class="@GetTipoBadgeClass(error.TipoError)">
+                                    @error.TipoError
+                                </span>
+                            </td>
+                            <td>
+                                <span class="badge @(error.EstadoError == "EN_VIVO" ? "bg-danger" : error.EstadoError == "RESUELTO" ? "bg-success" : "bg-warning")">
+                                    @error.EstadoError
+                                </span>
+                            </td>
+                            <td>
+                                <small>@error.NombrePaso</small>
+                            </td>
+                            <td>
+                                <small style="max-width: 300px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                    @error.DetalleError
+                                </small>
+                            </td>
+                        </tr>
+                        <!-- Fila de expansión con detalles completos -->
+                        <tr style="display: @(_expandidoLoteID == error.LoteID ? "table-row" : "none"); background-color: #f9f9f9;">
+                            <td colspan="6">
+                                <div class="p-3">
+                                    <h6 class="mb-3">
+                                        <strong>Detalles Completos - Lote #@error.LoteID</strong>
+                                    </h6>
+                                    
+                                    <!-- Información General -->
+                                    <div class="row mb-3">
+                                        <div class="col-md-4">
+                                            <label class="form-label small text-muted"><strong>Tipo de Error:</strong></label>
+                                            <div>@error.TipoError</div>
+                                        </div>
+                                        <div class="col-md-4">
+                                            <label class="form-label small text-muted"><strong>Estado:</strong></label>
+                                            <div>@error.EstadoError</div>
+                                        </div>
+                                        <div class="col-md-4">
+                                            <label class="form-label small text-muted"><strong>InterfaceID:</strong></label>
+                                            <div>@error.InterfaceID</div>
+                                        </div>
+                                    </div>
+
+                                    <!-- Detalle Técnico -->
+                                    <div class="mb-3">
+                                        <label class="form-label small text-muted"><strong>Detalle Técnico:</strong></label>
+                                        <div class="alert alert-light border mb-0" style="font-family: monospace; font-size: 0.85rem; white-space: pre-wrap; max-height: 300px; overflow-y: auto;">
+                                            @error.DetalleError
+                                        </div>
+                                    </div>
+
+                                    <!-- Stack Trace si existe -->
+                                    @if (!string.IsNullOrEmpty(error.StackTrace))
+                                    {
+                                        <div class="mb-3">
+                                            <label class="form-label small text-muted"><strong>Stack Trace:</strong></label>
+                                            <div class="alert alert-light border mb-0" style="font-family: monospace; font-size: 0.75rem; white-space: pre-wrap; max-height: 300px; overflow-y: auto;">
+                                                @error.StackTrace
+                                            </div>
+                                        </div>
+                                    }
+
+                                    <!-- Acción Recomendada -->
+                                    @if (!string.IsNullOrEmpty(error.AccionRecomendada))
+                                    {
+                                        <div class="card border-success bg-light">
+                                            <div class="card-header bg-success text-white">
+                                                <h6 class="mb-0">
+                                                    <i class="bi bi-lightbulb me-2"></i>Acción Recomendada
+                                                </h6>
+                                            </div>
+                                            <div class="card-body">
+                                                <p class="mb-0">@error.AccionRecomendada</p>
+                                            </div>
+                                        </div>
+                                    }
+
+                                    <!-- Atajo disponible -->
+                                    @if (error.TieneAtajoDisponible && !string.IsNullOrEmpty(error.RutaAtajo))
+                                    {
+                                        <div class="mt-3">
+                                            <a href="@error.RutaAtajo" class="btn btn-sm btn-primary">
+                                                <i class="bi bi-arrow-right me-1"></i>Ir a Resolver
+                                            </a>
+                                        </div>
+                                    }
+
+                                    <!-- Campos Faltantes si aplica -->
+                                    @if (error.CamposFaltantes.Any())
+                                    {
+                                        <div class="mt-3">
+                                            <label class="form-label small text-danger"><strong>⚠️ Campos Faltantes:</strong></label>
+                                            <div class="alert alert-danger mb-0">
+                                                @foreach (var campo in error.CamposFaltantes)
+                                                {
+                                                    <div>• <code>@campo</code></div>
+                                                }
+                                            </div>
+                                        </div>
+                                    }
+
+                                    <!-- Datos de Staging si existen -->
+                                    @if (error.StagingData.Any())
+                                    {
+                                        <div class="mt-3">
+                                            <label class="form-label small text-muted"><strong>Datos en Staging:</strong></label>
+                                            <div class="table-responsive">
+                                                <table class="table table-sm table-bordered mb-0" style="font-size: 0.85rem;">
+                                                    <tbody>
+                                                        @foreach (var kvp in error.StagingData.Take(10))
+                                                        {
+                                                            <tr>
+                                                                <td><strong>@kvp.Key</strong></td>
+                                                                <td><code>@kvp.Value?.ToString() ?? "NULL"</code></td>
+                                                            </tr>
+                                                        }
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        </div>
+                                    }
+
+                                    <!-- Botón para cerrar expansión -->
+                                    <div class="mt-3">
+                                        <button class="btn btn-sm btn-outline-secondary" @onclick="@(() => _expandidoLoteID = null)">
+                                            <i class="bi bi-chevron-up me-1"></i>Cerrar
+                                        </button>
+                                        <!-- Botón Marcar como Resuelto (si no está resuelto) -->
+                                        @if (error.EstadoError != "RESUELTO" && error.FechaResolucion == null)
+                                        {
+                                            <button class="btn btn-sm btn-success ms-2" @onclick="@(() => AbrirModalResolucion(error))">
+                                                <i class="bi bi-check-circle me-1"></i>Marcar como Resuelto
+                                            </button>
+                                        }
+                                        else if (error.FechaResolucion != null)
+                                        {
+                                            <div class="alert alert-success alert-sm mt-2 mb-0">
+                                                <small>
+                                                    <strong>✓ Resuelto</strong> por <strong>@error.ResueltoPor</strong>
+                                                    el @error.FechaResolucion?.ToString("dd/MM/yyyy HH:mm")
+                                                    @if (!string.IsNullOrEmpty(error.NotasResolucion))
+                                                    {
+                                                        <br /><span class="text-muted">Notas: @error.NotasResolucion</span>
+                                                    }
+                                                    @if (error.DuracionMinutos.HasValue)
+                                                    {
+                                                        <br /><span class="text-muted">Duración: @error.DuracionMinutos minutes</span>
+                                                    }
+                                                </small>
+                                            </div>
+                                        }
+                                    </div>
+                                </div>
+                            </td>
+                        </tr>
+                        <!-- Botón para expandir -->
+                        <tr style="display: @(_expandidoLoteID == error.LoteID ? "none" : "table-row"); background-color: transparent; border: none;">
+                            <td colspan="6">
+                                <button class="btn btn-link btn-sm text-start w-100 p-0" @onclick="@(() => _expandidoLoteID = error.LoteID)">
+                                    <i class="bi bi-chevron-down me-1"></i><small>Ver detalles completos</small>
+                                </button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        
+        <div class="text-muted small mt-2">
+            Mostrando @_erroresFiltrados.Count errores.
+        </div>
+    }
+}
+
+<!-- Modal para Marcar Error como Resuelto -->
+<div class="modal @(_mostrarModalResolucion ? "show d-block" : "")" tabindex="-1" role="dialog" style="background-color: @(_mostrarModalResolucion ? "rgba(0,0,0,0.5)" : "transparent");">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header border-bottom">
+                <h5 class="modal-title">
+                    <i class="bi bi-check-circle text-success me-2"></i>Marcar Error como Resuelto
+                </h5>
+                <button type="button" class="btn-close" @onclick="CerrarModalResolucion"></button>
+            </div>
+            <div class="modal-body">
+                @if (_errorParaResolver != null)
+                {
+                    <div class="mb-3">
+                        <label class="form-label small text-muted"><strong>Error:</strong></label>
+                        <div class="alert alert-light border mb-0">
+                            <small>
+                                <strong>Lote #@_errorParaResolver.LoteID</strong> - @_errorParaResolver.TipoError
+                                <br />
+                                @_errorParaResolver.DetalleError
+                            </small>
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="auditNombre" class="form-label"><strong>Auditor (tu nombre)</strong></label>
+                        <input type="text" class="form-control" id="auditNombre" @bind="_auditNombre" placeholder="Escribir nombre..." />
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="notasResolucion" class="form-label"><strong>Notas de Resolución</strong></label>
+                        <textarea class="form-control" id="notasResolucion" rows="3" @bind="_notasResolucion" placeholder="Describir la acción tomada para resolver..."></textarea>
+                    </div>
+                }
+            </div>
+            <div class="modal-footer border-top">
+                <button type="button" class="btn btn-outline-secondary" @onclick="CerrarModalResolucion">
+                    Cancelar
+                </button>
+                <button type="button" class="btn btn-success" @onclick="GuardarResolucion" disabled="@(_guardandoResolucion || string.IsNullOrWhiteSpace(_auditNombre))">
+                    @if (_guardandoResolucion)
+                    {
+                        <span class="spinner-border spinner-border-sm me-2"></span>
+                        <span>Guardando<span>.</span><span>.</span><span>.</span></span>
+                    }
+                    else
+                    {
+                        <span><i class="bi bi-save me-1"></i>Guardar Resolución</span>
+                    }
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private List<LogErrorDiagnostico> _erroresCompletos = new();
+    private List<LogErrorDiagnostico> _erroresFiltrados = new();
+    private List<string> _tiposDisponibles = new();
+    private bool _loading = true;
+    private string _errorCarga = "";
+    private string _filtroPorLote = "";
+    private string _filtroPorTipo = "";
+    private long? _expandidoLoteID = null;
+    
+    // Modal state
+    private bool _mostrarModalResolucion = false;
+    private LogErrorDiagnostico? _errorParaResolver = null;
+    private string _auditNombre = "";
+    private string _notasResolucion = "";
+    private bool _guardandoResolucion = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Refresh();
+    }
+
+    async Task Refresh()
+    {
+        _loading = true;
+        _errorCarga = "";
+        _erroresCompletos.Clear();
+        _erroresFiltrados.Clear();
+
+        try
+        {
+            // Task #9: Proyección simple desde BD
+            // La lógica de captura está en Orchestrator.cs (Task #8)
+            // Aquí solo consultamos y mostramos
+            _erroresCompletos = await Repo.GetTodosLosErroresDiagnosticoAsync();
+            
+            // Cargar tipos disponibles para el filtro
+            _tiposDisponibles = _erroresCompletos
+                .Select(e => e.TipoError)
+                .Distinct()
+                .OrderBy(x => x)
+                .ToList();
+
+            // Aplicar filtros iniciales
+            FiltrarErrores();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[Diagnostico.Refresh] Error: {ex.Message}\n{ex.StackTrace}");
+            _errorCarga = $"Error cargando diagnóstico: {ex.Message}";
+        }
+
+        _loading = false;
+    }
+
+    void FiltrarErrores()
+    {
+        _erroresFiltrados = _erroresCompletos
+            .Where(e => string.IsNullOrEmpty(_filtroPorLote) || e.LoteID.ToString().Contains(_filtroPorLote))
+            .Where(e => string.IsNullOrEmpty(_filtroPorTipo) || e.TipoError == _filtroPorTipo)
+            .OrderByDescending(e => e.FechaError)
+            .ToList();
+    }
+
+    string GetTipoBadgeClass(string tipoError)
+    {
+        return tipoError switch
+        {
+            "LEGAJO_INCOMPLETO" => "badge bg-warning text-dark",
+            "DEPENDENCIA_FALLIDA" => "badge bg-danger",
+            "VALIDACION_FALLIDA" => "badge bg-info",
+            "RECONCILIACION_DEUDA" => "badge bg-secondary",
+            "PARAMETRO_FALTANTE" => "badge bg-primary",
+            "INBOUND_FALLO" => "badge bg-danger",
+            "TRANSFORM_FALLO" => "badge bg-warning text-dark",
+            "OUTBOUND_FALLO" => "badge bg-danger",
+            "OUTBOUND_PARCIAL" => "badge bg-warning text-dark",
+            _ => "badge bg-light text-dark"
+        };
+    }
+
+    // ── Manejo de Modal de Resolución ────────────────────────────────────────
+
+    void AbrirModalResolucion(LogErrorDiagnostico error)
+    {
+        _errorParaResolver = error;
+        _auditNombre = "";
+        _notasResolucion = "";
+        _mostrarModalResolucion = true;
+    }
+
+    void CerrarModalResolucion()
+    {
+        _mostrarModalResolucion = false;
+        _errorParaResolver = null;
+        _auditNombre = "";
+        _notasResolucion = "";
+    }
+
+    async Task GuardarResolucion()
+    {
+        if (_errorParaResolver == null || string.IsNullOrWhiteSpace(_auditNombre))
+            return;
+
+        _guardandoResolucion = true;
+        try
+        {
+            var exito = await Repo.UpdateErrorResueltoAsync(
+                _errorParaResolver.ErrorDiagnosticoID,
+                _auditNombre,
+                _notasResolucion,
+                CancellationToken.None);
+
+            if (exito)
+            {
+                // Actualizar lista localmente
+                _errorParaResolver.FechaResolucion = DateTime.Now;
+                _errorParaResolver.ResueltoPor = _auditNombre;
+                _errorParaResolver.NotasResolucion = _notasResolucion;
+                // DuracionMinutos será calculado en la BD
+
+                CerrarModalResolucion();
+                await Refresh(); // Recargar para ver cambios reflejados
+            }
+            else
+            {
+                _errorCarga = "No se pudo actualizar el error. Intenta nuevamente.";
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[GuardarResolucion] Error: {ex.Message}\n{ex.StackTrace}");
+            _errorCarga = $"Error al guardar resolución: {ex.Message}";
+        }
+        finally
+        {
+            _guardandoResolucion = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        // Cleanup si es necesario
+    }
+}

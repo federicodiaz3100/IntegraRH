@@ -1,0 +1,288 @@
+@using IntegraRH.Core.Models
+@using System.Text.Json
+
+<div class="card border-0 shadow-sm mb-3">
+    <div class="card-body">
+        <h5 class="card-title"><i class="bi bi-arrow-left-right text-warning me-2"></i>Fallo en Transform</h5>
+        
+        <p class="text-muted small mb-3">
+            El paso de transformación falló. Esto puede deberse a:
+            <ul class="mt-2 small">
+                <li>Dato sin traducción/mapeo definido</li>
+                <li>Regla de validación fallida en la transformación</li>
+                <li>Fallo en reconciliación origen-destino</li>
+            </ul>
+        </p>
+
+        <!-- DEBUG RAW: Mostrar todos los valores del objeto Error -->
+        <div class="alert alert-secondary border mb-3 small" style="font-family: monospace; font-size: 11px; max-height: 300px; overflow-y: auto;">
+            <strong>DEBUG RAW - Error Object:</strong>
+            <div class="mt-2">
+                <div>ID: @Error?.ErrorDiagnosticoID</div>
+                <div>TipoError: @Error?.TipoError</div>
+                <div>TipoAtajo: @Error?.TipoAtajo</div>
+                <div>EstadoAtajo: @Error?.EstadoAtajo</div>
+                <div>RutaAtajo: @Error?.RutaAtajo</div>
+                <div>DetalleError: @Error?.DetalleError</div>
+                <div style="margin-top: 10px; border-top: 1px solid #666; padding-top: 10px;">
+                    <strong>ContextoAtajo_JSON:</strong>
+                    <div>IsNull: @(Error?.ContextoAtajo_JSON == null)</div>
+                    <div>IsEmpty: @(string.IsNullOrWhiteSpace(Error?.ContextoAtajo_JSON))</div>
+                    <div>Length: @(Error?.ContextoAtajo_JSON?.Length ?? 0)</div>
+                    @if (!string.IsNullOrEmpty(Error?.ContextoAtajo_JSON))
+                    {
+                        <div style="margin-top: 5px; padding: 5px; background: #fff; border: 1px solid #ccc; word-break: break-all;">
+                            @Error.ContextoAtajo_JSON
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+
+        <!-- Contexto del error (bloques, causa raíz) - ÚNICA FUENTE DE VERDAD -->
+        @if (!string.IsNullOrEmpty(Error?.ContextoAtajo_JSON))
+        {
+            @if (ParseContext() is { } ctx)
+            {
+                <div class="alert alert-warning border-0 mb-3">
+                    <strong><i class="bi bi-exclamation-triangle me-2"></i>Diagnóstico del Fallo:</strong>
+                    <div class="mt-2 small">
+                        @if (ctx.bloqueosValidacion > 0)
+                        {
+                            <div class="mb-2">
+                                <strong>Bloqueos de validación:</strong> <span class="badge bg-danger">@ctx.bloqueosValidacion</span>
+                            </div>
+                        }
+                        @if (!string.IsNullOrEmpty(ctx.detalleRaiz))
+                        {
+                            <div class="mb-2">
+                                <strong>Causa raíz:</strong> <code class="bg-light p-1">@ctx.detalleRaiz</code>
+                            </div>
+                        }
+                        @if (!string.IsNullOrEmpty(ctx.accion))
+                        {
+                            <div>
+                                <strong>Acción sugerida:</strong> @ctx.accion
+                            </div>
+                        }
+                    </div>
+                </div>
+
+                <!-- Detalles de cada bloqueo (si están disponibles) -->
+                @if (ctx.detallesBloqueos != null && ctx.detallesBloqueos.Count > 0)
+                {
+                    <div class="card border-info mb-3">
+                        <div class="card-header bg-light">
+                            <strong><i class="bi bi-list-check me-2"></i>Detalles de los @ctx.detallesBloqueos.Count bloqueo(s):</strong>
+                        </div>
+                        <div class="card-body">
+                            <div class="accordion" id="bloqueosAccordion">
+                                @for (int i = 0; i < ctx.detallesBloqueos.Count; i++)
+                                {
+                                    var bloqueo = ctx.detallesBloqueos[i];
+                                    var bloqueId = $"bloqueo-{i}";
+                                    <div class="accordion-item">
+                                        <h2 class="accordion-header">
+                                            <button class="accordion-button @(i == 0 ? "" : "collapsed")" type="button" 
+                                                    data-bs-toggle="collapse" data-bs-target="#@bloqueId">
+                                                <i class="bi bi-exclamation-circle text-danger me-2"></i>
+                                                <strong>@bloqueo["campo"]</strong>
+                                                <span class="badge bg-warning ms-2 text-dark">@bloqueo["tipo"]</span>
+                                            </button>
+                                        </h2>
+                                        <div id="@bloqueId" class="accordion-collapse @(i == 0 ? "" : "collapse")" 
+                                             data-bs-parent="#bloqueosAccordion">
+                                            <div class="accordion-body">
+                                                <div class="mb-2">
+                                                    <strong>Problema:</strong>
+                                                    <div class="text-muted small">@bloqueo["descripcion"]</div>
+                                                </div>
+                                                @if (bloqueo["valorOrigen"] != null)
+                                                {
+                                                    <div class="mb-2">
+                                                        <strong>Valor en origen:</strong>
+                                                        <code class="bg-light p-1 d-block">@bloqueo["valorOrigen"]</code>
+                                                    </div>
+                                                }
+                                                @if (bloqueo["valorEsperado"] != null)
+                                                {
+                                                    <div class="mb-2">
+                                                        <strong>Valor esperado:</strong>
+                                                        <code class="bg-light p-1 d-block">@bloqueo["valorEsperado"]</code>
+                                                    </div>
+                                                }
+                                                @if (bloqueo["accionesSugeridas"] is List<string> acciones && acciones.Count > 0)
+                                                {
+                                                    <div class="mt-3">
+                                                        <strong>Opciones para resolver:</strong>
+                                                        <div class="mt-2">
+                                                            @foreach (var accion in acciones)
+                                                            {
+                                                                <button class="btn btn-sm btn-outline-primary me-2 mb-1" 
+                                                                        @onclick="@(() => AbrirModalCorreccion(bloqueo))">
+                                                                    @GetAccionIcon(accion)
+                                                                    @GetAccionTexto(accion)
+                                                                </button>
+                                                            }
+                                                        </div>
+                                                    </div>
+                                                }
+                                            </div>
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    </div>
+                }
+            }
+            else
+            {
+                <div class="alert alert-light border mb-3">
+                    <small><strong>Detalle del error:</strong></small>
+                    <code class="d-block small mt-2">@(Error?.DetalleError ?? "Sin información disponible")</code>
+                </div>
+            }
+        }
+        else
+        {
+            <div class="alert alert-light border mb-3">
+                <small><strong>Detalle del error:</strong></small>
+                <code class="d-block small mt-2">@(Error?.DetalleError ?? "Sin información disponible")</code>
+            </div>
+        }
+
+        <!-- Datos en Staging -->
+        @if (Error?.StagingData.Any() == true)
+        {
+            <h6 class="text-muted small mb-2"><i class="bi bi-table me-1"></i>Datos en Staging (Muestra del registro afectado)</h6>
+            <div class="table-responsive mb-3" style="max-height: 300px; overflow-y: auto;">
+                <table class="table table-sm table-bordered">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Campo</th>
+                            <th>Valor</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var kvp in Error.StagingData.Take(20))
+                        {
+                            <tr>
+                                <td class="small fw-semibold text-truncate" style="max-width: 150px;">@kvp.Key</td>
+                                <td><code class="small text-break">@kvp.Value?.ToString()</code></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+
+        <div class="alert alert-info border-0 mb-3">
+            <i class="bi bi-lightbulb me-2"></i>
+            <strong>Próximo paso:</strong> Revisar la configuración de transformación y mapeos en la interfaz, especialmente las reglas de validación que están bloqueando.
+        </div>
+    </div>
+</div>
+
+<!-- Modal de acciones correctivas -->
+<CorrectiveActionModal 
+    IsOpen="@ModalAbierto" 
+    CurrentBloqueo="@BloqueoSeleccionado"
+    OnClose="@(() => ModalAbierto = false)"
+    OnApply="@(_ => Task.CompletedTask)" />
+
+@code {
+    [Parameter]
+    public LogErrorDiagnostico? Error { get; set; }
+
+    [Inject]
+    public NavigationManager? Navigation { get; set; }
+
+    [Inject]
+    public ILogger<ErrorDiagnosisTransformFallo>? Logger { get; set; }
+
+    private bool ModalAbierto = false;
+    private Dictionary<string, object?>? BloqueoSeleccionado = null;
+
+    private dynamic? ParseContext()
+    {
+        if (string.IsNullOrEmpty(Error?.ContextoAtajo_JSON))
+            return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(Error.ContextoAtajo_JSON);
+            var root = doc.RootElement;
+            
+            var detallesBloqueos = new List<Dictionary<string, object?>>();
+            if (root.TryGetProperty("detallesBloqueos", out var detallesElem))
+            {
+                foreach (var item in detallesElem.EnumerateArray())
+                {
+                    var bloqueo = new Dictionary<string, object?>
+                    {
+                        { "campo", item.TryGetProperty("campo", out var c) ? c.GetString() : null },
+                        { "tipo", item.TryGetProperty("tipo", out var t) ? t.GetString() : null },
+                        { "descripcion", item.TryGetProperty("descripcion", out var d) ? d.GetString() : null },
+                        { "valorOrigen", item.TryGetProperty("valorOrigen", out var vo) ? vo.GetString() : null },
+                        { "valorEsperado", item.TryGetProperty("valorEsperado", out var ve) ? ve.GetString() : null },
+                    };
+                    
+                    var accionesList = new List<string>();
+                    if (item.TryGetProperty("accionesSugeridas", out var accionesElem))
+                    {
+                        foreach (var accion in accionesElem.EnumerateArray())
+                        {
+                            var accionStr = accion.GetString();
+                            if (!string.IsNullOrEmpty(accionStr))
+                                accionesList.Add(accionStr);
+                        }
+                    }
+                    bloqueo["accionesSugeridas"] = accionesList;
+                    detallesBloqueos.Add(bloqueo);
+                }
+            }
+
+            return new
+            {
+                loteID = root.TryGetProperty("loteID", out var l) ? l.GetInt64() : 0L,
+                paso = root.TryGetProperty("paso", out var p) ? p.GetInt32() : 0,
+                bloqueosValidacion = root.TryGetProperty("bloqueosValidacion", out var bv) ? bv.GetInt32() : 0,
+                detalleRaiz = root.TryGetProperty("detalleRaiz", out var dr) ? dr.GetString() : null,
+                accion = root.TryGetProperty("accion", out var a) ? a.GetString() : null,
+                detallesBloqueos = detallesBloqueos
+            };
+        }
+        catch (Exception ex)
+        {
+            Logger?.LogError(ex, "Error parseando ContextoAtajo_JSON");
+            return null;
+        }
+    }
+
+    private void AbrirModalCorreccion(Dictionary<string, object?> bloqueo)
+    {
+        BloqueoSeleccionado = bloqueo;
+        ModalAbierto = true;
+    }
+
+    private string GetAccionIcon(string accion) =>
+        accion switch
+        {
+            "editar_staging" => "<i class=\"bi bi-pencil me-1\"></i>",
+            "crear_mapeo" => "<i class=\"bi bi-arrow-left-right me-1\"></i>",
+            "agregar_catalogo" => "<i class=\"bi bi-tags me-1\"></i>",
+            _ => "<i class=\"bi bi-wrench me-1\"></i>"
+        };
+
+    private string GetAccionTexto(string accion) =>
+        accion switch
+        {
+            "editar_staging" => "Editar en Staging",
+            "crear_mapeo" => "Crear Mapeo",
+            "agregar_catalogo" => "Agregar Catálogo",
+            _ => accion
+        };
+}
+}
+

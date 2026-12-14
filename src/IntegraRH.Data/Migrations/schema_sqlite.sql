@@ -787,3 +787,226 @@ CREATE TABLE IF NOT EXISTS Log_OutboundDespachos (
     HTTP_StatusCode INTEGER NULL, Detalle TEXT NULL
 );
 CREATE INDEX IF NOT EXISTS IX_Despachos_Lote ON Log_OutboundDespachos(LoteID_Ejecucion, StepID);
+
+
+-- ============================================================================
+-- FASE 1: NUEVAS TABLAS - CAPTURA INTEGRAL EN MOTOR
+-- Propósito: Motor captura TODO contexto en el momento, UI solo consulta
+-- ============================================================================
+
+-- ============================================================================
+-- Log_InboundMetrics: Agregado de performance HTTP inbound por endpoint/lote
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS Log_InboundMetrics (
+    MetricID            INTEGER PRIMARY KEY AUTOINCREMENT,
+    LoteID              INTEGER NOT NULL,
+    EndpointID          INTEGER NOT NULL,
+    -- Agregado de HTTP calls a este endpoint en este lote
+    TotalCalls          INTEGER NOT NULL DEFAULT 0,
+    TotalDuracion_Ms    INTEGER NOT NULL DEFAULT 0,
+    Duracion_Min_Ms     INTEGER NULL,
+    Duracion_Max_Ms     INTEGER NULL,
+    Duracion_Promedio_Ms INTEGER NULL,
+    -- Contadores de respuesta
+    HTTP_200_Count      INTEGER NOT NULL DEFAULT 0,
+    HTTP_404_Count      INTEGER NOT NULL DEFAULT 0,
+    HTTP_401_Count      INTEGER NOT NULL DEFAULT 0,
+    HTTP_429_Count      INTEGER NOT NULL DEFAULT 0,
+    HTTP_5xx_Count      INTEGER NOT NULL DEFAULT 0,
+    -- Resultado final
+    Estado              TEXT NOT NULL DEFAULT 'OK',
+    Intentos_Total      INTEGER NOT NULL DEFAULT 0,
+    Reintentos_Exitosos INTEGER NOT NULL DEFAULT 0,
+    -- Cuando se escribió
+    FechaInsercion      TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (LoteID, EndpointID),
+    FOREIGN KEY (LoteID) REFERENCES Log_ExecutionBatches(LoteID),
+    FOREIGN KEY (EndpointID) REFERENCES Config_Endpoints(EndpointID)
+);
+CREATE INDEX IF NOT EXISTS IX_InboundMetrics_Lote ON Log_InboundMetrics(LoteID);
+
+-- ============================================================================
+-- Log_OutboundMetrics: Agregado de performance HTTP outbound por endpoint/lote
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS Log_OutboundMetrics (
+    MetricID            INTEGER PRIMARY KEY AUTOINCREMENT,
+    LoteID              INTEGER NOT NULL,
+    EndpointID_Destino  INTEGER NOT NULL,
+    -- Agregado
+    TotalPayloads       INTEGER NOT NULL DEFAULT 0,
+    Payloads_ENVIADOS   INTEGER NOT NULL DEFAULT 0,
+    Payloads_REINTENTO  INTEGER NOT NULL DEFAULT 0,
+    Payloads_ERROR      INTEGER NOT NULL DEFAULT 0,
+    Payloads_SIMULADO   INTEGER NOT NULL DEFAULT 0,
+    Payloads_CANCELADO  INTEGER NOT NULL DEFAULT 0,
+    -- Performance
+    TotalDuracion_Ms    INTEGER NOT NULL DEFAULT 0,
+    Duracion_Promedio_Ms INTEGER NULL,
+    -- Respuestas HTTP
+    HTTP_200_Count      INTEGER NOT NULL DEFAULT 0,
+    HTTP_201_Count      INTEGER NOT NULL DEFAULT 0,
+    HTTP_400_Count      INTEGER NOT NULL DEFAULT 0,
+    HTTP_409_Count      INTEGER NOT NULL DEFAULT 0,
+    HTTP_5xx_Count      INTEGER NOT NULL DEFAULT 0,
+    -- Resultado final
+    Estado              TEXT NOT NULL DEFAULT 'OK',
+    FechaInsercion      TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (LoteID, EndpointID_Destino),
+    FOREIGN KEY (LoteID) REFERENCES Log_ExecutionBatches(LoteID),
+    FOREIGN KEY (EndpointID_Destino) REFERENCES Config_Endpoints(EndpointID)
+);
+CREATE INDEX IF NOT EXISTS IX_OutboundMetrics_Lote ON Log_OutboundMetrics(LoteID);
+
+-- ============================================================================
+-- Log_ReconciliacionResumen: Agregado de clasificaciones C1-C7 por lote
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS Log_ReconciliacionResumen (
+    ResumenID           INTEGER PRIMARY KEY AUTOINCREMENT,
+    LoteID              INTEGER NOT NULL,
+    ReconciliacionID    INTEGER NOT NULL,
+    -- Contadores por clasificación
+    C1_Nuevo            INTEGER NOT NULL DEFAULT 0,
+    C2_SinCambio        INTEGER NOT NULL DEFAULT 0,
+    C3_Modificado       INTEGER NOT NULL DEFAULT 0,
+    C4_Especial         INTEGER NOT NULL DEFAULT 0,
+    C5_Especial         INTEGER NOT NULL DEFAULT 0,
+    C6_Especial         INTEGER NOT NULL DEFAULT 0,
+    C7_Especial         INTEGER NOT NULL DEFAULT 0,
+    -- Acciones
+    Total_ENQUEUE       INTEGER NOT NULL DEFAULT 0,
+    Total_SKIP          INTEGER NOT NULL DEFAULT 0,
+    Total_CUARENTENA    INTEGER NOT NULL DEFAULT 0,
+    Total_NOTOUCH       INTEGER NOT NULL DEFAULT 0,
+    -- Metadatos
+    Duracion_Reconcile_Ms INTEGER NULL,
+    FechaInsercion      TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (LoteID, ReconciliacionID),
+    FOREIGN KEY (LoteID) REFERENCES Log_ExecutionBatches(LoteID)
+);
+CREATE INDEX IF NOT EXISTS IX_ReconciliacionResumen_Lote ON Log_ReconciliacionResumen(LoteID);
+
+-- ============================================================================
+-- Log_ParametrosConsumidos: Rastro de parámetros dinámicos consumidos
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS Log_ParametrosConsumidos (
+    ParametroID         INTEGER PRIMARY KEY AUTOINCREMENT,
+    LoteID              INTEGER NOT NULL,
+    ParamNombre         TEXT NOT NULL,
+    ParamValor          TEXT NOT NULL,
+    FechaConsumo        TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (LoteID) REFERENCES Log_ExecutionBatches(LoteID)
+);
+CREATE INDEX IF NOT EXISTS IX_ParametrosConsumidos_Lote ON Log_ParametrosConsumidos(LoteID);
+
+-- ============================================================================
+-- Log_CheckpointAplicado: Rastro de watermark usado en cada inbound incremental
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS Log_CheckpointAplicado (
+    CheckpointLogID     INTEGER PRIMARY KEY AUTOINCREMENT,
+    LoteID              INTEGER NOT NULL,
+    EndpointID          INTEGER NOT NULL,
+    CheckpointCampo     TEXT NOT NULL,
+    ValorAplicado       TEXT NOT NULL,
+    Operador            TEXT NOT NULL DEFAULT 'ge',
+    FechaAplicacion     TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (LoteID) REFERENCES Log_ExecutionBatches(LoteID),
+    FOREIGN KEY (EndpointID) REFERENCES Config_Endpoints(EndpointID)
+);
+CREATE INDEX IF NOT EXISTS IX_CheckpointAplicado_Lote ON Log_CheckpointAplicado(LoteID);
+
+-- ============================================================================
+-- Log_RechazoDetalle: Por qué falló una validación (motivo específico)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS Log_RechazoDetalle (
+    RechazoID           INTEGER PRIMARY KEY AUTOINCREMENT,
+    LoteID              INTEGER NOT NULL,
+    PasoNumero          INTEGER NOT NULL,
+    CodigoRechazo       TEXT NOT NULL,
+    Motivo              TEXT NOT NULL,
+    EntidadAfectada     TEXT NULL,
+    DatosContext        TEXT NULL,
+    FechaRechazo        TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (LoteID) REFERENCES Log_ExecutionBatches(LoteID)
+);
+CREATE INDEX IF NOT EXISTS IX_RechazoDetalle_Lote ON Log_RechazoDetalle(LoteID);
+
+-- ============================================================================
+-- Log_ErrorDiagnostico: TABLA CENTRAL - Captura integral de errores con atajo interactivo
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS Log_ErrorDiagnostico (
+    ErrorDiagnosticoID      INTEGER PRIMARY KEY AUTOINCREMENT,
+    
+    -- Contexto de ejecución
+    LoteID                  INTEGER NOT NULL,
+    InterfaceID             INTEGER NOT NULL,
+    EndpointID_Origen       INTEGER NULL,
+    ClaveNegocio            TEXT NULL,
+    
+    -- Clasificación del error
+    TipoError               TEXT NOT NULL,
+    EstadoError             TEXT NOT NULL DEFAULT 'NO_RESUELTA',
+    
+    -- Detalles del error
+    DetalleError            TEXT NULL,
+    StackTrace              TEXT NULL,
+    HTTP_StatusCode         INTEGER NULL,
+    
+    -- Datos capturados
+    StagingData_JSON        TEXT NULL,
+    CamposFaltantes_JSON    TEXT NULL,
+    
+    -- Acción recomendada
+    AccionRecomendada       TEXT NULL,
+    
+    -- Atajo interactivo para resolver (Fase 2)
+    RutaAtajo               TEXT NULL,
+    TipoAtajo               TEXT NULL,
+    ContextoAtajo_JSON      TEXT NULL,
+    EstadoAtajo             TEXT NULL,
+    
+    -- Información del paso
+    NombrePaso              TEXT NULL,
+    Paso_OrdenEjecucion     REAL NULL,
+    
+    -- Timestamps
+    FechaError              TEXT NOT NULL DEFAULT (datetime('now')),
+    FechaResolucion         TEXT NULL,
+    
+    FOREIGN KEY (LoteID) REFERENCES Log_ExecutionBatches(LoteID),
+    FOREIGN KEY (InterfaceID) REFERENCES Config_Interfaces(InterfaceID)
+);
+CREATE INDEX IF NOT EXISTS IX_ErrorDiagnostico_Lote ON Log_ErrorDiagnostico(LoteID);
+CREATE INDEX IF NOT EXISTS IX_ErrorDiagnostico_Estado ON Log_ErrorDiagnostico(EstadoError, FechaError);
+CREATE INDEX IF NOT EXISTS IX_ErrorDiagnostico_Interfaz ON Log_ErrorDiagnostico(InterfaceID, FechaError DESC);
+
+-- ============================================================================
+-- Config_AuditoriaConfiguracion: Rastro de cambios a tablas Config_*
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS Config_AuditoriaConfiguracion (
+    AuditoriaID         INTEGER PRIMARY KEY AUTOINCREMENT,
+    TablaAfectada       TEXT NOT NULL,
+    Operacion           TEXT NOT NULL,
+    Registro_ID         TEXT NOT NULL,
+    CamposAnteriores    TEXT NULL,
+    CamposNuevos        TEXT NULL,
+    UsuarioModificacion TEXT NULL,
+    FechaModificacion   TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (TablaAfectada, Registro_ID, FechaModificacion)
+);
+CREATE INDEX IF NOT EXISTS IX_AuditoriaConfiguracion_Tabla ON Config_AuditoriaConfiguracion(TablaAfectada);
+CREATE INDEX IF NOT EXISTS IX_AuditoriaConfiguracion_Fecha ON Config_AuditoriaConfiguracion(FechaModificacion DESC);
+
+-- ============================================================================
+-- Ampliación de Log_ExecutionSteps: Agregar columnas de contexto
+-- ============================================================================
+-- Nota: Estas columnas se crean aquí para esquemas nuevos. 
+-- Para esquemas existentes, aplicar ALTER TABLE en migration script.
+-- Por ahora se crean nuevas tablas sin modificar existentes (compatibilidad).
+
+-- ============================================================================
+-- Indexación adicional para optimizar queries diagnóstico
+-- ============================================================================
+CREATE INDEX IF NOT EXISTS IX_ErrorDiagnostico_Interfaz ON Log_ErrorDiagnostico(Interfaz, FechaError DESC);
+CREATE INDEX IF NOT EXISTS IX_ErrorDiagnostico_TipoError ON Log_ErrorDiagnostico(ErrorTipo, EstadoError);
+
+-- Fin de nuevas tablas Fase 1

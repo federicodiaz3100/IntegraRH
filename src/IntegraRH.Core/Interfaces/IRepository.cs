@@ -547,6 +547,58 @@ public interface IRepository
     Task<StagingDetalleLote> GetStagingDetalleLoteAsync(
         long loteID, int limit = 100, CancellationToken ct = default);
 
+    /// <summary>
+    /// Historial de ejecuciones completadas con filtros opcionales.
+    /// Retorna DTOs con propiedades computadas (DuracionFormato, EstadoClass, etc.)
+    /// para usar en Monitor tab Historial.
+    /// 
+    /// Parámetros opcionales:
+    /// - interfaceId: filtrar por InterfaceID (null = todas las interfaces)
+    /// - estado: filtrar por Estado (ej: "COMPLETADO", "COMPLETADO_CON_ERRORES", null = todos)
+    /// - fechaDesde: filtrar por FechaInicio >= (null = sin límite)
+    /// - fechaHasta: filtrar por FechaInicio <= (null = sin límite)
+    /// - limit: máximo de registros a retornar (default 50)
+    /// 
+    /// Retorna ordenado por FechaInicio DESC (más recientes primero).
+    /// </summary>
+    Task<List<ExecutionBatchDTO>> GetExecutionHistoryAsync(
+        int? interfaceId = null, string? estado = null, DateTime? fechaDesde = null,
+        DateTime? fechaHasta = null, int limit = 50, CancellationToken ct = default);
+
+    /// <summary>
+    /// Detalles de steps de un lote específico (para modal en Monitor).
+    /// Retorna lista de steps con propiedades computadas (DuracionFormato, EstadoClass,
+    /// EstadoBadgeClass, TieneError, FueExitoso) ordenada por PasoNumero ascendente.
+    /// 
+    /// Incluye información de HTTP status codes y detalle de errores para debugging.
+    /// </summary>
+    Task<List<ExecutionStepDTO>> GetExecutionStepsAsync(
+        long loteID, CancellationToken ct = default);
+
+    /// <summary>
+    /// Obtiene extracto de logs del motor para un lote específico.
+    /// Lee el archivo engine.log y retorna las líneas que contienen el LoteID,
+    /// limitadas a las últimas N líneas especificadas.
+    /// 
+    /// Se usa en Diagnóstico para visualizar errores de inicialización de lote
+    /// (batch-level errors, Paso 0 / INICIO_LOTE).
+    /// 
+    /// Retorna lista vacía si:
+    /// - El archivo engine.log no existe
+    /// - No hay líneas con el LoteID en el log
+    /// </summary>
+    Task<List<string>> GetMotorLogAsync(long loteID, int maxLines = 50, CancellationToken ct = default);
+
+    /// <summary>
+    /// Captura datos origen (Staging_GenericData) para diagnóstico de errores de Variable Pendiente.
+    /// Extrae todos los campos del JSON de staging, normaliza con Config_FieldMappings, y marca
+    /// campos faltantes (NULL o vacíos) para visualización en rojo en la UI.
+    /// 
+    /// Retorna null si no hay fila staging para ese legajo/endpoint, o SourceDataSnapshot completo
+    /// con Campos, CamposFaltantes, y traducciones disponibles.
+    /// </summary>
+    Task<SourceDataSnapshot?> GetSourceDataSnapshotAsync(long loteID, string? legajo, int endpointID, CancellationToken ct = default);
+
     // ── CRUD Authentication (Bloque B) ─────────────────────────────────────────
 
     /// <summary>Todas las autenticaciones (activas e inactivas), con sus Params.</summary>
@@ -660,6 +712,130 @@ public interface IRepository
     /// evitar el coste/lock de reescribir el .db mientras el Engine escribe.
     /// </summary>
     Task<PurgaResultado> PurgarHistoricoAsync(int dias, bool vacuum = true, CancellationToken ct = default);
+
+    // ── Métricas y Observabilidad (Fase 1: Captura Integral) ──────────────────
+
+    /// <summary>
+    /// Obtiene lista de errores de diagnóstico por lote.
+    /// </summary>
+    Task<List<LogErrorDiagnostico>> GetErroresDiagnosticoAsync(
+        int loteID, CancellationToken ct = default);
+    
+    /// <summary>
+    /// Obtiene todos los errores de diagnóstico registrados.
+    /// </summary>
+    Task<List<LogErrorDiagnostico>> GetTodosLosErroresDiagnosticoAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Obtiene métricas inbound (HTTP calls) para un lote.
+    /// </summary>
+    Task<LogInboundMetrics?> GetMetricasInboundAsync(
+        int loteID, CancellationToken ct = default);
+
+    /// <summary>
+    /// Obtiene métricas outbound (payloads despachados) para un lote.
+    /// </summary>
+    Task<LogOutboundMetrics?> GetMetricasOutboundAsync(
+        int loteID, CancellationToken ct = default);
+
+    /// <summary>
+    /// Obtiene resumen de reconciliación (códigos C1-C7) para un lote.
+    /// </summary>
+    Task<List<LogReconciliacionResumen>> GetReconciliacionResumenAsync(
+        int loteID, CancellationToken ct = default);
+
+    /// <summary>
+    /// Obtiene parámetros consumidos en un lote.
+    /// </summary>
+    Task<List<LogParametrosConsumidos>> GetParametrosConsumidosAsync(
+        int loteID, CancellationToken ct = default);
+
+    /// <summary>
+    /// Obtiene checkpoints aplicados en un lote.
+    /// </summary>
+    Task<List<LogCheckpointAplicado>> GetCheckpointsAplicadosAsync(
+        int loteID, CancellationToken ct = default);
+
+    /// <summary>
+    /// Obtiene detalles de rechazos de validación para un lote.
+    /// </summary>
+    Task<List<LogRechazoDetalle>> GetRechazosDetalleAsync(
+        int loteID, CancellationToken ct = default);
+
+    /// <summary>
+    /// Inserta métricas agregadas de inbound (HTTP calls).
+    /// </summary>
+    Task InsertInboundMetricsAsync(LogInboundMetrics metricas, CancellationToken ct = default);
+
+    /// <summary>
+    /// Inserta métricas agregadas de outbound (payloads despachados).
+    /// </summary>
+    Task InsertOutboundMetricsAsync(LogOutboundMetrics metricas, CancellationToken ct = default);
+
+    /// <summary>
+    /// Inserta resumen agregado de códigos de reconciliación (C1-C7).
+    /// </summary>
+    Task InsertReconciliacionResumenAsync(LogReconciliacionResumen resumen, CancellationToken ct = default);
+
+    /// <summary>
+    /// Inserta parámetros dinámicos consumidos en el lote.
+    /// </summary>
+    Task InsertParametrosConsumidosAsync(List<LogParametrosConsumidos> parametros, CancellationToken ct = default);
+
+    /// <summary>
+    /// Inserta el valor de un checkpoint (watermark) aplicado.
+    /// </summary>
+    Task InsertCheckpointAplicadoAsync(LogCheckpointAplicado checkpoint, CancellationToken ct = default);
+
+    /// <summary>
+    /// Inserta detalles granulares de rechazos de validación.
+    /// </summary>
+    Task InsertRechazoDetalleAsync(List<LogRechazoDetalle> rechazos, CancellationToken ct = default);
+
+    /// <summary>
+    /// Inserta error con contexto integral (tabla central de diagnóstico).
+    /// Devuelve el ErrorDiagnosticoID asignado.
+    /// </summary>
+    Task<int> InsertErrorDiagnosticoAsync(LogErrorDiagnostico error, CancellationToken ct = default);
+
+    /// <summary>
+    /// Actualiza la RutaAtajo de un error ya insertado.
+    /// </summary>
+    Task UpdateErrorRutaAtaljoAsync(long errorDiagnosticoID, string? rutaAtajo, CancellationToken ct = default);
+
+    // ── Resolución de Errores (Fase 2.1) ─────────────────────────────────────
+
+    /// <summary>
+    /// Marca un error como resuelto con auditor, notas y duración.
+    /// </summary>
+    Task<bool> UpdateErrorResueltoAsync(
+        long errorDiagnosticoID, 
+        string auditor, 
+        string? notas, 
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// Obtiene errores no resueltos (FechaResolucion IS NULL).
+    /// </summary>
+    Task<List<LogErrorDiagnostico>> GetErroresNoResueltosAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Obtiene errores resueltos (FechaResolucion IS NOT NULL).
+    /// </summary>
+    Task<List<LogErrorDiagnostico>> GetErroresResueltosAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Calcula duración promedia entre FechaError y FechaResolucion para errores resueltos.
+    /// </summary>
+    Task<double?> GetDuracionPromediaAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Inserta cambios en la configuración del sistema (auditoría).
+    /// </summary>
+    Task InsertAuditoriaConfiguracionAsync(
+        string tablaAfectada, string operacionTipo, string registroID,
+        string? camposAnterior, string? camposNuevo, string? motivo = null,
+        CancellationToken ct = default);
 }
 
 // ── Modelos de lectura para UI ───────────────────────────────────────────────

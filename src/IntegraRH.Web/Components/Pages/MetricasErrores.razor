@@ -1,0 +1,298 @@
+@page "/metricas-errores"
+@using IntegraRH.Core.Interfaces
+@using IntegraRH.Core.Models
+@using System.Linq
+@inject IRepository Repo
+
+<PageTitle>Métricas de Errores — IntegraRH</PageTitle>
+
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h1>
+        <i class="bi bi-graph-up me-2 text-info"></i>Métricas de Errores
+    </h1>
+    <button class="btn btn-outline-primary btn-sm" @onclick="Refresh">
+        <i class="bi bi-arrow-clockwise me-1"></i>Actualizar
+    </button>
+</div>
+
+@if (_loading)
+{
+    <div class="d-flex align-items-center gap-2 text-muted">
+        <div class="spinner-border spinner-border-sm"></div>
+        <span>Cargando métricas...</span>
+    </div>
+}
+else if (!string.IsNullOrEmpty(_error))
+{
+    <div class="alert alert-danger border-0 shadow-sm">
+        <i class="bi bi-exclamation-circle me-2"></i>
+        <strong>Error:</strong> @_error
+    </div>
+}
+else
+{
+    <!-- KPI Cards -->
+    <div class="row g-3 mb-4">
+        <div class="col-md-6 col-lg-3">
+            <div class="card border-0 shadow-sm">
+                <div class="card-body">
+                    <div class="text-muted small">Total de Errores</div>
+                    <div class="h2 text-info">@_totalErrores</div>
+                    <div class="small text-muted">
+                        @_errorespendientes sin resolver
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-md-6 col-lg-3">
+            <div class="card border-0 shadow-sm">
+                <div class="card-body">
+                    <div class="text-muted small">Errores Resueltos</div>
+                    <div class="h2 text-success">@_erroresResueltos</div>
+                    <div class="small text-muted">
+                        @(_totalErrores > 0 ? Math.Round(100.0 * _erroresResueltos / _totalErrores, 1) : 0)%
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-md-6 col-lg-3">
+            <div class="card border-0 shadow-sm">
+                <div class="card-body">
+                    <div class="text-muted small">Duración Promedia</div>
+                    <div class="h2 text-warning">
+                        @if (_duracionPromedia.HasValue)
+                        {
+                            @FormatearDuracion(_duracionPromedia.Value)
+                        }
+                        else
+                        {
+                            <span class="text-muted">—</span>
+                        }
+                    </div>
+                    <div class="small text-muted">hasta resolución</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-md-6 col-lg-3">
+            <div class="card border-0 shadow-sm">
+                <div class="card-body">
+                    <div class="text-muted small">Tasa de Resolución</div>
+                    <div class="h2 text-primary">
+                        @if (_totalErrores > 0)
+                        {
+                            @($"{Math.Round(100.0 * _erroresResueltos / _totalErrores, 1)}%")
+                        }
+                        else
+                        {
+                            <span class="text-muted">—</span>
+                        }
+                    </div>
+                    <div class="small text-muted">de errores resueltos</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Errores por Tipo -->
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-header bg-light border-bottom">
+            <h5 class="mb-0">Errores por Tipo</h5>
+        </div>
+        <div class="card-body">
+            @if (_erroresPorTipo.Any())
+            {
+                <div class="row g-3">
+                    @foreach (var grupo in _erroresPorTipo)
+                    {
+                        <div class="col-md-6 col-lg-4">
+                            <div class="border rounded p-3">
+                                <div class="d-flex justify-content-between align-items-center mb-2">
+                                    <strong>@grupo.TipoError</strong>
+                                    <span class="badge bg-info">@grupo.Cantidad</span>
+                                </div>
+                                <div class="progress" style="height: 20px;">
+                                    @{
+                                        var porcentaje = _totalErrores > 0 ? Math.Round(100.0 * grupo.Cantidad / _totalErrores) : 0;
+                                    }
+                                    <div class="progress-bar" style="width: @porcentaje%">
+                                        @if (porcentaje > 15)
+                                        {
+                                            <small>@porcentaje%</small>
+                                        }
+                                    </div>
+                                </div>
+                                <small class="text-muted d-block mt-2">
+                                    @($"{Math.Round(100.0 * grupo.Cantidad / _totalErrores, 1)}% del total")
+                                </small>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+            else
+            {
+                <div class="text-muted small">Sin datos de errores por tipo.</div>
+            }
+        </div>
+    </div>
+
+    <!-- Auditoría: Auditor con más Resoluciones -->
+    <div class="card border-0 shadow-sm">
+        <div class="card-header bg-light border-bottom">
+            <h5 class="mb-0">Resoluciones por Auditor</h5>
+        </div>
+        <div class="card-body">
+            @if (_resolucionesPorAuditor.Any())
+            {
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Auditor</th>
+                                <th style="width: 15%;">Resolvió</th>
+                                <th style="width: 35%;">Progreso</th>
+                                <th style="width: 15%;">Duración Promedia</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var auditor in _resolucionesPorAuditor)
+                            {
+                                <tr>
+                                    <td>
+                                        <strong>@(auditor.Auditor ?? "(sin asignar)")</strong>
+                                    </td>
+                                    <td>
+                                        <span class="badge bg-success">@auditor.Cantidad</span>
+                                    </td>
+                                    <td>
+                                        <div class="progress" style="height: 20px;">
+                                            @{
+                                                var pct = _erroresResueltos > 0 ? Math.Round(100.0 * auditor.Cantidad / _erroresResueltos) : 0;
+                                            }
+                                            <div class="progress-bar bg-success" style="width: @pct%">
+                                                @if (pct > 15)
+                                                {
+                                                    <small>@pct%</small>
+                                                }
+                                            </div>
+                                        </div>
+                                    </td>
+                                    <td>
+                                        <small class="text-muted">
+                                            @FormatearDuracion(auditor.DuracionPromediaMinutos)
+                                        </small>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            else
+            {
+                <div class="text-muted small">Sin resoluciones registradas.</div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private bool _loading = true;
+    private string _error = "";
+    
+    private int _totalErrores = 0;
+    private int _errorespendientes = 0;
+    private int _erroresResueltos = 0;
+    private double? _duracionPromedia = null;
+    
+    private List<GrupoErroresPorTipo> _erroresPorTipo = new();
+    private List<GrupoResolucionesPorAuditor> _resolucionesPorAuditor = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Refresh();
+    }
+
+    async Task Refresh()
+    {
+        _loading = true;
+        _error = "";
+
+        try
+        {
+            var todosErrores = await Repo.GetTodosLosErroresDiagnosticoAsync();
+            
+            _totalErrores = todosErrores.Count;
+            _erroresResueltos = todosErrores.Count(e => e.FechaResolucion.HasValue);
+            _errorespendientes = _totalErrores - _erroresResueltos;
+            _duracionPromedia = await Repo.GetDuracionPromediaAsync();
+
+            // Errores por Tipo
+            _erroresPorTipo = todosErrores
+                .GroupBy(e => e.TipoError)
+                .Select(g => new GrupoErroresPorTipo
+                {
+                    TipoError = g.Key,
+                    Cantidad = g.Count()
+                })
+                .OrderByDescending(x => x.Cantidad)
+                .ToList();
+
+            // Resoluciones por Auditor
+            var errorespendiente = todosErrores.Where(e => e.FechaResolucion.HasValue).ToList();
+            _resolucionesPorAuditor = errorespendiente
+                .GroupBy(e => e.ResueltoPor)
+                .Select(g => new GrupoResolucionesPorAuditor
+                {
+                    Auditor = g.Key,
+                    Cantidad = g.Count(),
+                    DuracionPromediaMinutos = g
+                        .Where(e => e.DuracionMinutos.HasValue)
+                        .Select(e => (double)e.DuracionMinutos.Value)
+                        .DefaultIfEmpty(0)
+                        .Average()
+                })
+                .OrderByDescending(x => x.Cantidad)
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[MetricasErrores.Refresh] Error: {ex.Message}\n{ex.StackTrace}");
+            _error = $"Error cargando métricas: {ex.Message}";
+        }
+
+        _loading = false;
+    }
+
+    private string FormatearDuracion(double minutos)
+    {
+        if (minutos <= 0)
+            return "—";
+        if (minutos < 60)
+            return $"{Math.Round(minutos)} min";
+        else if (minutos < 1440)
+            return $"{Math.Round(minutos / 60, 1)} h";
+        else
+            return $"{Math.Round(minutos / 1440, 1)} días";
+    }
+
+    private class GrupoErroresPorTipo
+    {
+        public string TipoError { get; set; } = "";
+        public int Cantidad { get; set; }
+    }
+
+    private class GrupoResolucionesPorAuditor
+    {
+        public string? Auditor { get; set; }
+        public int Cantidad { get; set; }
+        public double DuracionPromediaMinutos { get; set; }
+    }
+
+    public void Dispose()
+    {
+    }
+}

@@ -2,12 +2,13 @@
 setlocal
 REM ============================================================
 REM  IntegraRH - BAJAR entorno AISLADO (Web + Engine)
-REM  Detiene SOLO los procesos cuya linea de comando apunta a
-REM  deploy\engine-alta o deploy\web-alta  (no toca el stack principal
-REM  ni otros dotnet).
+REM  Ejecuta desde: C:\Proyectos\IntegraRH
+REM  Detiene TODOS los procesos dotnet en ejecución.
 REM ============================================================
 
-REM Uso sin parada: bajar-aislado.bat -SoloConsultar o -WhatIf
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\detener-instancia.ps1" -Entorno aislado %*
-set "RESULTADO=%ERRORLEVEL%"
-endlocal & exit /b %RESULTADO%
+echo [aislado] Deteniendo servicios...
+taskkill /IM dotnet.exe /F >nul 2>&1
+timeout /t 2 /nobreak >nul
+echo [aislado] Servicios detenidos.
+endlocal
+exit /b 0

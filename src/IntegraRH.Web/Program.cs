@@ -2,12 +2,16 @@ using Microsoft.Extensions.Logging;
 using IntegraRH.Data;
 using IntegraRH.Data.Security;
 using IntegraRH.Web.Components;
+using Microsoft.AspNetCore.Components;
 
 var builder = WebApplication.CreateBuilder(args);
 
 // ── Blazor Server ─────────────────────────────────────────────────────────────
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
+
+// ── Controllers (API endpoints) ───────────────────────────────────────────────
+builder.Services.AddControllers();
 
 // ── Base de datos SQLite (compartida con el Engine) ───────────────────────────
 // La ruta configurada puede ser relativa; se resuelve a ABSOLUTA contra el directorio del
@@ -49,6 +53,9 @@ else
 // ── Modo de operación (Desarrollo FULL / Cliente solo-lectura) ─────────────────
 builder.Services.AddSingleton<IntegraRH.Web.AppMode>();
 
+// ── HttpClient para Blazor ──────────────────────────────────────────────────────
+builder.Services.AddScoped(sp => new HttpClient { BaseAddress = new Uri(sp.GetRequiredService<NavigationManager>().BaseUri) });
+
 // ── Blazor Bootstrap ──────────────────────────────────────────────────────────
 builder.Services.AddBlazorBootstrap();
 
@@ -63,6 +70,12 @@ if (!app.Environment.IsDevelopment())
 app.UseHttpsRedirection();
 app.UseStaticFiles();
 app.UseAntiforgery();
+
+// ── Controllers (API endpoints) ──────────────────────────────────────────────
+app.MapControllers();
+
+// ── SIMPLE DEBUG TEST ────────────────────────────────────────────────────────
+app.MapGet("/test", () => "OK");
 
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();

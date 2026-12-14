@@ -203,4 +203,93 @@ public class ExecutionLogger : IExecutionLogger
             await sqliteRepo.ActualizarProximaEjecucionAsync(interfaceID, ct);
         }
     }
+
+    // ── Métricas y Observabilidad ──────────────────────────────────────────────
+
+    public async Task InsertInboundMetricsAsync(
+        LogInboundMetrics metricas, CancellationToken ct = default)
+    {
+        if (_repo is SqliteRepository sqliteRepo)
+        {
+            await sqliteRepo.InsertInboundMetricsAsync(metricas, ct);
+        }
+    }
+
+    public async Task InsertOutboundMetricsAsync(
+        LogOutboundMetrics metricas, CancellationToken ct = default)
+    {
+        if (_repo is SqliteRepository sqliteRepo)
+        {
+            await sqliteRepo.InsertOutboundMetricsAsync(metricas, ct);
+        }
+    }
+
+    public async Task InsertReconciliacionResumenAsync(
+        LogReconciliacionResumen resumen, CancellationToken ct = default)
+    {
+        if (_repo is SqliteRepository sqliteRepo)
+        {
+            await sqliteRepo.InsertReconciliacionResumenAsync(resumen, ct);
+        }
+    }
+
+    public async Task InsertParametrosConsumidosAsync(
+        List<LogParametrosConsumidos> parametros, CancellationToken ct = default)
+    {
+        if (_repo is SqliteRepository sqliteRepo)
+        {
+            await sqliteRepo.InsertParametrosConsumidosAsync(parametros, ct);
+        }
+    }
+
+    public async Task InsertCheckpointAplicadoAsync(
+        LogCheckpointAplicado checkpoint, CancellationToken ct = default)
+    {
+        if (_repo is SqliteRepository sqliteRepo)
+        {
+            await sqliteRepo.InsertCheckpointAplicadoAsync(checkpoint, ct);
+        }
+    }
+
+    public async Task InsertRechazoDetalleAsync(
+        List<LogRechazoDetalle> rechazos, CancellationToken ct = default)
+    {
+        if (_repo is SqliteRepository sqliteRepo)
+        {
+            await sqliteRepo.InsertRechazoDetalleAsync(rechazos, ct);
+        }
+    }
+
+    // ── Diagnóstico Central ────────────────────────────────────────────────────
+
+    public async Task<int> InsertErrorDiagnosticoAsync(
+        LogErrorDiagnostico error, CancellationToken ct = default)
+    {
+        if (_repo is SqliteRepository sqliteRepo)
+        {
+            return await sqliteRepo.InsertErrorDiagnosticoAsync(error, ct);
+        }
+        return 0;
+    }
+
+    public async Task UpdateErrorRutaAtaljoAsync(long errorDiagnosticoID, string? rutaAtajo, CancellationToken ct = default)
+    {
+        if (_repo is SqliteRepository sqliteRepo)
+        {
+            await sqliteRepo.UpdateErrorRutaAtaljoAsync(errorDiagnosticoID, rutaAtajo, ct);
+        }
+    }
+
+    public async Task InsertAuditoriaConfiguracionAsync(
+        string tablaAfectada, string operacionTipo, string registroID,
+        string? camposAnterior, string? camposNuevo, string? motivo = null,
+        CancellationToken ct = default)
+    {
+        if (_repo is SqliteRepository sqliteRepo)
+        {
+            await sqliteRepo.InsertAuditoriaConfiguracionAsync(
+                tablaAfectada, operacionTipo, registroID,
+                camposAnterior, camposNuevo, motivo, ct);
+        }
+    }
 }

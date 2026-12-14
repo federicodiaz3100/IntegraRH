@@ -1,0 +1,50 @@
+@using IntegraRH.Core.Models
+
+<div class="card border-0 shadow-sm mb-3">
+    <div class="card-body">
+        <h5 class="card-title"><i class="bi bi-shield-exclamation text-warning me-2"></i>Fallo de Validación</h5>
+        
+        <p class="text-muted small mb-3">
+            Los datos no pasaron la validación configurada. Las reglas de validación rechazaron el registro.
+        </p>
+
+        <div class="alert alert-light border mb-3">
+            <small><strong>Error Técnico:</strong></small>
+            <code class="d-block small mt-2">@(Error?.DetalleError ?? "Sin información disponible")</code>
+        </div>
+
+        @if (Error?.StagingData.Any() == true)
+        {
+            <h6 class="text-muted small mb-2"><i class="bi bi-table me-1"></i>Datos Validados</h6>
+            <div class="table-responsive mb-3" style="max-height: 250px; overflow-y: auto;">
+                <table class="table table-sm">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Campo</th>
+                            <th>Valor</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var kvp in Error.StagingData)
+                        {
+                            <tr>
+                                <td class="small fw-semibold">@kvp.Key</td>
+                                <td><code class="small">@kvp.Value?.ToString()</code></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+
+        <div class="alert alert-info border-0">
+            <i class="bi bi-lightbulb me-2"></i>
+            <strong>Recomendación:</strong> Revisar las reglas de validación configuradas para esta interfaz.
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public LogErrorDiagnostico? Error { get; set; }
+}

@@ -3,6 +3,7 @@
 @using System.Text
 @using System.Text.Json
 @using System.Text.RegularExpressions
+@using Microsoft.AspNetCore.Components
 @inject IRepository Repo
 @inject IntegraRH.Web.AppMode Mode
 @inject Microsoft.JSInterop.IJSRuntime JS
@@ -167,7 +168,7 @@ else
                             @foreach (var f in _filas)
                             {
                                 var abierto = _pasoAbierto == f.Key;
-                                <tr class="@(_pasoAbierto == f.Key ? "table-active" : "")" style="@(f.TienePanel ? "cursor:pointer" : "")"
+                                <tr id="paso-@f.Key" class="@(_pasoAbierto == f.Key ? "table-active" : "")" style="@(f.TienePanel ? "cursor:pointer" : "")"
                                     @onclick="() => TogglePaso(f)">
                                     <td class="fw-semibold">
                                         @if (f.TienePanel)
@@ -504,26 +505,42 @@ else
 
 @code {
     [Parameter] public long LoteId { get; set; }
+    
+    // Fase 2.2A: Parámetro de atajo para abrir paso específico
+    [SupplyParameterFromQuery]
+    public int? Paso { get; set; }
+    
+    // Fase 2.3D: Parámetro para abrir modal de resolución
+    [SupplyParameterFromQuery]
+    public bool Resolver { get; set; }
 
     bool _loading = true;
     string? _pasoAbierto;
     LogBatch? _batch;
-    ConfigInterface? _iface; // configuración actual: sólo nombres orientativos, no evidencia histórica
+    ConfigInterface? _iface;
     List<LogStep> _steps = new();
     List<LogPagina> _paginas = new();
     List<LotePayload> _payloads = new();
     List<OutboundDespacho> _despachos = new();
     StagingDetalleLote? _staging;
     List<ReconciliacionDetalle> _reconDetalle = new();
-    bool _c4Expandido; // colapsa por defecto los C4 "no tocar" del ledger
+    bool _c4Expandido;
     Dictionary<int, string> _nombresEndpoint = new();
-    Dictionary<int, string> _nombresRecon = new(); // ReconciliacionID → nombre de entidad (título del Transform)
+    Dictionary<int, string> _nombresRecon = new();
     List<PasoFila> _filas = new();
+    
+    // Modal de resolución
+    bool _mostrarModalResolucion = false;
+    LogErrorDiagnostico? _errorParaResolver = null;
+    string _auditNombre = "";
+    string _notasResolucion = "";
+    bool _guardandoResolucion = false;
 
     protected override async Task OnParametersSetAsync()
     {
         _loading = true;
         _c4Expandido = false;
+        _pasoAbierto = null;  // Reset
         _iface = null;
         _batch     = await Repo.GetBatchAsync(LoteId);
         if (_batch is not null)
@@ -569,8 +586,37 @@ else
                         _nombresEndpoint[g.EndpointID] = g.NombreEndpoint;
 
             ConstruirPipeline();
+            
+            // Fase 2.2A: Si se pasa ?paso=N como parámetro de query, expandir ese paso automáticamente
+            if (Paso.HasValue)
+            {
+                var pasoEncontrado = _filas.FirstOrDefault(f => f.Paso?.PasoNumero == Paso.Value);
+                if (pasoEncontrado != null)
+                {
+                    _pasoAbierto = pasoEncontrado.Key;
+                }
+            }
         }
         _loading = false;
+        
+        // Auto-scroll al paso después de cargar (si se especificó ?paso=N)
+        if (Paso.HasValue && !_loading && _pasoAbierto != null)
+        {
+            await Task.Delay(100); // Esperar a que Blazor renderice
+            await JS.InvokeVoidAsync("scrollToPaso", _pasoAbierto);
+        }
+        
+        // Si se especificó ?resolver=true, cargar el error y abrir modal
+        if (Resolver && !_loading)
+        {
+            var todosLosErrores = await Repo.GetTodosLosErroresDiagnosticoAsync();
+            var errorDelLote = todosLosErrores.FirstOrDefault(e => e.LoteID == LoteId && e.TipoError is "INBOUND_FALLO" or "TRANSFORM_FALLO");
+            if (errorDelLote != null)
+            {
+                _errorParaResolver = errorDelLote;
+                _mostrarModalResolucion = true;
+            }
+        }
     }
 
     // ── Arma los renglones del pipeline en orden de ejecución ─────────────────
@@ -909,3 +955,67 @@ else
         return $"{total / 60}m {total % 60}s";
     }
 }
+
+<!-- Modal de Resolución de Error -->
+<ModalResolucionError 
+    Mostrar="_mostrarModalResolucion"
+    Error="_errorParaResolver"
+    AuditNombre="_auditNombre"
+    NotasResolucion="_notasResolucion"
+    Guardando="_guardandoResolucion"
+    OnCerrar="CerrarModalResolucion"
+    OnGuardar="GuardarResolucion" />
+
+@code {
+    async Task CerrarModalResolucion()
+    {
+        _mostrarModalResolucion = false;
+        _errorParaResolver = null;
+        _auditNombre = "";
+        _notasResolucion = "";
+    }
+
+    async Task GuardarResolucion()
+    {
+        if (_errorParaResolver == null || string.IsNullOrWhiteSpace(_auditNombre))
+            return;
+
+        try
+        {
+            _guardandoResolucion = true;
+            var exito = await Repo.UpdateErrorResueltoAsync(
+                _errorParaResolver.ErrorDiagnosticoID,
+                _auditNombre,
+                _notasResolucion,
+                default);
+
+            if (exito)
+            {
+                _errorParaResolver.FechaResolucion = DateTime.Now;
+                _errorParaResolver.ResueltoPor = _auditNombre;
+                _errorParaResolver.NotasResolucion = _notasResolucion;
+
+                await CerrarModalResolucion();
+            }
+        }
+        finally
+        {
+            _guardandoResolucion = false;
+        }
+    }
+}
+
+@* Script para auto-scroll al paso especificado en ?paso=N *@
+<script>
+    window.scrollToPaso = function(pasoKey) {
+        const element = document.getElementById('paso-' + pasoKey);
+        if (element) {
+            element.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            // Marcar visualmente con un efecto de destello
+            element.classList.add('table-active');
+            setTimeout(() => {
+                // El efecto se mantiene porque ya tiene table-active por estar abierto
+            }, 500);
+        }
+    };
+</script>

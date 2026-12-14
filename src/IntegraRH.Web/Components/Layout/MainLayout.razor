@@ -135,8 +135,20 @@
                     <i class="bi bi-bar-chart-line me-2"></i>Estadísticas
                 </NavLink>
             </li>
+            <li class="nav-item mb-1">
+                <NavLink href="/diagnostico"
+                         class="nav-link text-white ms-3"
+                         ActiveClass="active bg-primary">
+                    <i class="bi bi-bug-fill me-2 text-danger"></i>Diagnóstico
+                </NavLink>
+            </li>
             @if (Mode.EsDesarrollo)
             {
+                <li class="nav-item mb-1">
+                    <span class="nav-link text-muted small fw-semibold ms-3 mb-2" style="cursor: default;">
+                        <i class="bi bi-wrench me-2"></i>ADMINISTRACIÓN
+                    </span>
+                </li>
                 <li class="nav-item mb-1">
                     <NavLink href="/mantenimiento"
                              class="nav-link text-white ms-3"

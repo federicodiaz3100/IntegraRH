@@ -1,5 +1,6 @@
 @page "/cola"
 @using IntegraRH.Core.Interfaces
+@using Microsoft.AspNetCore.Components
 @inject IRepository Repo
 
 <PageTitle>Cola de salida — IntegraRH</PageTitle>
@@ -139,6 +140,10 @@ else
     // parseador (CS0841/CS0103 en cascada sobre los campos del bloque @code).
     const string SinFiltro = "";
 
+    // Fase 2.2A: Parámetro de atajo para filtrar por lote específico
+    [SupplyParameterFromQuery]
+    public long? LoteID { get; set; }
+
     bool _loading = true;
     string _filtroEstado = SinFiltro;
     int?  _filtroDestino = null;
@@ -158,6 +163,13 @@ else
             estado:     string.IsNullOrEmpty(_filtroEstado) ? null : _filtroEstado,
             endpointID: _filtroDestino,
             limit:      _limite);
+        
+        // Fase 2.2A: Si se pasa ?loteID=X, filtrar resultados automáticamente
+        if (LoteID.HasValue)
+        {
+            _filas = _filas.Where(f => f.LoteID == LoteID.Value).ToList();
+        }
+        
         _loading = false;
     }
 

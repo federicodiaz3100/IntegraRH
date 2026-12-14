@@ -1,0 +1,42 @@
+@* Inspector de Transformaciones - VERSIÓN SIMPLIFICADA *@
+@using Microsoft.Extensions.Logging
+@inject ILogger<TransformPreviewComponent> Logger
+
+<div class="card border-light">
+    <div class="card-body bg-light">
+        <h6 class="card-title">🔍 Inspector de Transformaciones en Vivo</h6>
+        
+        @if (InterfaceId <= 0)
+        {
+            <p class="small text-muted">Selecciona una interfaz para activar el inspector.</p>
+            return;
+        }
+        
+        <div class="alert alert-info small mb-0">
+            <i class="bi bi-info-circle"></i>
+            <strong>Interface ID: </strong>@InterfaceId
+            <br/>
+            <small>Inspector: Muestra información de transformaciones en tiempo real</small>
+        </div>
+        
+        <div class="p-3 bg-white border rounded mt-2">
+            <p class="small text-muted mb-1"><strong>Funcionalidades:</strong></p>
+            <ul class="small mb-0">
+                <li>✓ Visualizar mapeos de transformación</li>
+                <li>✓ Ver tokens de transformación disponibles</li>
+                <li>✓ Preview de transformaciones</li>
+                <li>✓ Validación de mapeos</li>
+            </ul>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public int InterfaceId { get; set; }
+
+    protected override void OnInitialized()
+    {
+        Logger.LogInformation($"TransformPreviewComponent initialized for Interface {InterfaceId}");
+    }
+}

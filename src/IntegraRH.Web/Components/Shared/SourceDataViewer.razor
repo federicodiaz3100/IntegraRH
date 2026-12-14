@@ -1,0 +1,266 @@
+@using IntegraRH.Core.Models
+@using System.Collections
+
+<div class="source-data-viewer">
+    @if (Snapshot == null)
+    {
+        <div class="alert alert-info">
+            <strong>Información:</strong> No hay datos origen disponibles para este lote/legajo.
+        </div>
+    }
+    else
+    {
+        <div class="source-data-container">
+            <!-- Encabezado con contexto -->
+            <div class="source-data-header">
+                <h5>📊 Datos Origen (Staging)</h5>
+                <small class="text-muted">
+                    Legajo: <strong>@(Snapshot.Legajo ?? "N/A")</strong> | 
+                    Endpoint: <strong>@(Snapshot.EndpointNombre ?? "?")</strong> | 
+                    Capturado: <strong>@(Snapshot.FechaCaptura?.ToString("g") ?? "?")</strong>
+                </small>
+            </div>
+
+            <!-- JSON formateado con highlighting -->
+            <div class="source-data-json">
+                <pre><code>@((MarkupString)RenderJson(Snapshot.Campos))</code></pre>
+            </div>
+
+            <!-- Campos faltantes (si existen) -->
+            @if (Snapshot.CamposFaltantes.Any())
+            {
+                <div class="source-data-missing">
+                    <h6 class="text-danger">🔴 Campos Faltantes (NULL/Vacío)</h6>
+                    <ul class="list-unstyled missing-fields">
+                        @foreach (var campo in Snapshot.CamposFaltantes.OrderBy(x => x))
+                        {
+                            <li>
+                                <code class="missing-field-name">@campo</code>
+                                @if (Snapshot.TraduccionesDisponibles.TryGetValue(campo, out var traduccion))
+                                {
+                                    <span class="badge bg-info">@(traduccion ?? "(sin origen)")</span>
+                                }
+                                else
+                                {
+                                    <span class="badge bg-secondary">sin mapeo</span>
+                                }
+                            </li>
+                        }
+                    </ul>
+                </div>
+            }
+
+            <!-- Traducciones disponibles (referencia) -->
+            @if (Snapshot.TraduccionesDisponibles.Any())
+            {
+                <div class="source-data-mappings">
+                    <h6 class="text-muted">📋 Mapeos de Campo Disponibles</h6>
+                    <small class="text-muted d-block mb-2">
+                        Referencia: campos que pueden ser llenados desde el origen
+                    </small>
+                    <div class="mappings-grid">
+                        @foreach (var kvp in Snapshot.TraduccionesDisponibles.OrderBy(x => x.Key))
+                        {
+                            var isFilled = Snapshot.Campos.ContainsKey(kvp.Key) && 
+                                          !string.IsNullOrWhiteSpace(Snapshot.Campos[kvp.Key]);
+                            <div class="mapping-item @(isFilled ? "filled" : "missing")">
+                                <code class="mapping-name">@kvp.Key</code>
+                                <arrow>→</arrow>
+                                <code class="mapping-origin">@(kvp.Value ?? "(ninguno)")</code>
+                                @if (isFilled)
+                                {
+                                    <span class="badge bg-success">✓ OK</span>
+                                }
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter]
+    public SourceDataSnapshot? Snapshot { get; set; }
+
+    private string RenderJson(Dictionary<string, string?> campos)
+    {
+        var lines = new List<string> { "{" };
+        
+        var sortedItems = campos.OrderBy(x => x.Key).ToList();
+        for (int i = 0; i < sortedItems.Count; i++)
+        {
+            var kvp = sortedItems[i];
+            var isNull = string.IsNullOrWhiteSpace(kvp.Value);
+            var highlightClass = isNull ? " <span class=\"text-danger font-weight-bold\">" : "";
+            var closeHighlight = isNull ? "</span>" : "";
+            
+            var value = kvp.Value ?? "null";
+            if (kvp.Value != null && !kvp.Value.Equals("true", StringComparison.OrdinalIgnoreCase) && 
+                !kvp.Value.Equals("false", StringComparison.OrdinalIgnoreCase) &&
+                !double.TryParse(kvp.Value, out _))
+            {
+                value = $"\"{EscapeJson(value)}\"";
+            }
+            
+            var comma = i < sortedItems.Count - 1 ? "," : "";
+            lines.Add($"  {highlightClass}\"{kvp.Key}\": {value}{closeHighlight}{comma}");
+        }
+        
+        lines.Add("}");
+        return string.Join("\n", lines);
+    }
+
+    private string EscapeJson(string value)
+    {
+        return value
+            .Replace("\\", "\\\\")
+            .Replace("\"", "\\\"")
+            .Replace("\n", "\\n")
+            .Replace("\r", "\\r")
+            .Replace("\t", "\\t");
+    }
+}
+
+<style>
+    .source-data-viewer {
+        margin: 1rem 0;
+        border-left: 4px solid #ffc107;
+        padding: 1rem;
+        background-color: #fffbf0;
+        border-radius: 0.25rem;
+    }
+
+    .source-data-header {
+        margin-bottom: 1rem;
+        padding-bottom: 0.5rem;
+        border-bottom: 1px solid #dee2e6;
+    }
+
+    .source-data-header h5 {
+        margin: 0;
+        color: #495057;
+    }
+
+    .source-data-json {
+        background-color: #f8f9fa;
+        border: 1px solid #dee2e6;
+        border-radius: 0.25rem;
+        padding: 1rem;
+        margin: 1rem 0;
+        overflow-x: auto;
+        max-height: 400px;
+        overflow-y: auto;
+    }
+
+    .source-data-json pre {
+        margin: 0;
+        font-size: 0.875rem;
+        line-height: 1.4;
+        color: #333;
+    }
+
+    .source-data-json code {
+        font-family: 'Courier New', monospace;
+        color: inherit;
+        background: none;
+        padding: 0;
+    }
+
+    .source-data-missing {
+        background-color: #f8d7da;
+        border: 1px solid #f5c6cb;
+        border-radius: 0.25rem;
+        padding: 1rem;
+        margin: 1rem 0;
+    }
+
+    .source-data-missing h6 {
+        margin-top: 0;
+        margin-bottom: 0.5rem;
+    }
+
+    .missing-fields {
+        margin: 0;
+        padding-left: 1rem;
+    }
+
+    .missing-fields li {
+        margin-bottom: 0.25rem;
+        font-size: 0.875rem;
+    }
+
+    .missing-field-name {
+        background-color: #fff3cd;
+        padding: 0.25rem 0.5rem;
+        border-radius: 0.25rem;
+        color: #333;
+        font-weight: 500;
+    }
+
+    .source-data-mappings {
+        background-color: #e7f3ff;
+        border: 1px solid #b3d9ff;
+        border-radius: 0.25rem;
+        padding: 1rem;
+        margin: 1rem 0;
+    }
+
+    .source-data-mappings h6 {
+        margin-top: 0;
+        margin-bottom: 0.25rem;
+    }
+
+    .mappings-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+        gap: 0.5rem;
+        margin-top: 0.5rem;
+    }
+
+    .mapping-item {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        padding: 0.5rem;
+        background-color: #fff;
+        border: 1px solid #b3d9ff;
+        border-radius: 0.25rem;
+        font-size: 0.75rem;
+    }
+
+    .mapping-item.filled {
+        background-color: #d4edda;
+        border-color: #c3e6cb;
+    }
+
+    .mapping-item.missing {
+        background-color: #f8f9fa;
+        border-color: #dee2e6;
+        color: #6c757d;
+    }
+
+    .mapping-name {
+        background-color: #e7f3ff;
+        padding: 0.25rem 0.5rem;
+        border-radius: 0.2rem;
+        font-weight: 500;
+        min-width: 80px;
+        flex-shrink: 0;
+    }
+
+    .mapping-origin {
+        background-color: #f0f0f0;
+        padding: 0.25rem 0.5rem;
+        border-radius: 0.2rem;
+        font-size: 0.7rem;
+        flex-shrink: 0;
+        color: #666;
+    }
+
+    .mapping-item arrow {
+        color: #999;
+        font-weight: bold;
+    }
+</style>

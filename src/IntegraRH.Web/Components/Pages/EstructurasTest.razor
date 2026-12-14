@@ -1,0 +1,283 @@
+@page "/estructuras/test"
+@using IntegraRH.Core
+@using IntegraRH.Core.Interfaces
+@using IntegraRH.Core.Models
+@inject IRepository Repo
+<PageTitle>Pruebas de traducción — Interface 20 (IF_ESTRUCTURAS) — IntegraRH</PageTitle>
+<ModoDevGuard />
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1>
+        <i class="bi bi-eye me-2 text-primary"></i>Pruebas de traducción SSFF→Visma
+    </h1>
+</div>
+<p class="text-muted small mb-3">
+    <i class="bi bi-info-circle me-1"></i>
+    Simula el resolver de crosswalk (Interface 20) <strong>sin ejecutar</strong> la interfaz completa.
+    Traducción de códigos SSFF a Visma por dominio, endpoint y tenant. <strong>Modo lectura</strong>: no modifica datos.
+</p>
+@if (!string.IsNullOrEmpty(_msg))
+{
+    <div class="alert @_msgClass border-0 shadow-sm py-2 small d-flex justify-content-between align-items-center">
+        <span>@_msg</span>
+        <button class="btn-close btn-close-sm" @onclick="() => _msg = string.Empty"></button>
+    </div>
+}
+<div class="card border-0 shadow-sm mb-3">
+    <div class="card-body d-flex flex-wrap gap-3 align-items-end">
+        <div>
+            <label class="form-label small text-muted mb-1">Tenant destino</label>
+            <select class="form-select form-select-sm" style="min-width:260px;"
+                    @bind="_tenantSel" @bind:after="OnTenantChangeAsync">
+                <option value="">(seleccionar tenant)</option>
+                @foreach (var t in _tenants)
+                {
+                    <option value="@t.TenantCode">@t.TenantCode – @(string.IsNullOrWhiteSpace(t.NombreTenant) ? t.SistemaOrigen : t.NombreTenant)</option>
+                }
+            </select>
+        </div>
+        <div>
+            <label class="form-label small text-muted mb-1">Dominio a traducir</label>
+            <select class="form-select form-select-sm" style="min-width:240px;"
+                    @bind="_dominioSel" @bind:after="CargarEquivalenciasAsync">
+                <option value="0">(seleccionar dominio)</option>
+                @foreach (var d in _dominios)
+                {
+                    <option value="@d.DominioID">@d.Nombre (@d.Codigo)</option>
+                }
+            </select>
+        </div>
+        <div>
+            <label class="form-label small text-muted mb-1">Código origen (SSFF)</label>
+            <input type="text" class="form-control form-control-sm" style="min-width:200px;"
+                   @bind="_codigoOrigen" placeholder="ej: 'M', '1', 'ACTIVO'" />
+        </div>
+        <button class="btn btn-sm btn-primary" @onclick="TraducirAsync" disabled="@(_tenantSel == string.Empty || _dominioSel <= 0)">
+            <i class="bi bi-play-fill me-1"></i>Traducir
+        </button>
+    </div>
+</div>
+@if (_loading)
+{
+    <div class="d-flex align-items-center gap-2 text-muted">
+        <div class="spinner-border spinner-border-sm"></div>
+        <span>Resolviendo traducción...</span>
+    </div>
+}
+else if (string.IsNullOrEmpty(_tenantSel))
+{
+    <div class="alert alert-info border-0 shadow-sm"><i class="bi bi-info-circle me-2"></i>Seleccione un tenant destino para comenzar.</div>
+}
+else if (_dominioSel <= 0)
+{
+    <div class="alert alert-info border-0 shadow-sm"><i class="bi bi-info-circle me-2"></i>Seleccione un dominio para ver sus equivalencias.</div>
+}
+else
+{
+    <!-- Tabla de equivalencias para este dominio/tenant -->
+    <div class="card border-0 shadow-sm mb-3">
+        <div class="card-header bg-light border-0">
+            <div class="small fw-semibold text-muted">
+                <i class="bi bi-table me-1"></i>Equivalencias configuradas para este dominio/tenant
+            </div>
+        </div>
+        <div class="card-body p-0">
+            <table class="table table-sm table-hover mb-0 align-middle">
+                <thead class="table-light">
+                    <tr>
+                        <th>Campo lógico</th>
+                        <th>Código origen</th>
+                        <th>Valor destino (Visma)</th>
+                        <th>Endpoint catálogo</th>
+                        <th class="text-center">Vigente</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var e in _equivs.OrderBy(x => x.CampoLogico).ThenBy(x => x.CodigoOrigen))
+                    {
+                        <tr class="@(e.EsVigente ? "" : "table-secondary text-muted") @(_traduccion != null && _traduccion.EquivalenciaID == e.EquivalenciaID ? "table-primary" : "")">
+                            <td class="small">@e.CampoLogico</td>
+                            <td class="small"><code>@(string.IsNullOrWhiteSpace(e.CodigoOrigen) ? "(vacío = default)" : e.CodigoOrigen)</code></td>
+                            <td class="small"><strong>@e.ValorDestino</strong></td>
+                            <td class="small">
+                                @if (e.EndpointIDDestino.HasValue)
+                                {
+                                    var ep = _endpoints.FirstOrDefault(x => x.EndpointID == e.EndpointIDDestino);
+                                    <span>@ep?.NombreEndpoint (#@e.EndpointIDDestino)</span>
+                                }
+                                else
+                                {
+                                    <span class="text-muted">–</span>
+                                }
+                            </td>
+                            <td class="text-center">
+                                @if (e.EsVigente)
+                                {
+                                    <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle">✓</span>
+                                }
+                                else
+                                {
+                                    <span class="badge bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle">×</span>
+                                }
+                            </td>
+                        </tr>
+                    }
+                    @if (!_equivs.Any())
+                    {
+                        <tr><td colspan="5" class="text-muted text-center p-3">Sin equivalencias configuradas para este tenant/dominio.</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <!-- Resultado de la traducción -->
+    @if (_traduccion != null)
+    {
+        <div class="card @(_traduccionValida ? "border-success-subtle" : "border-danger-subtle") shadow-sm">
+            <div class="card-header @(_traduccionValida ? "bg-success-subtle" : "bg-danger-subtle") border-0">
+                <div class="small fw-semibold @(_traduccionValida ? "text-success-emphasis" : "text-danger-emphasis")">
+                    <i class="bi @(_traduccionValida ? "bi-check-circle" : "bi-exclamation-triangle") me-1"></i>
+                    Resultado de la traducción
+                </div>
+            </div>
+            <div class="card-body">
+                <dl class="row small">
+                    <dt class="col-sm-3">Código origen (SSFF):</dt>
+                    <dd class="col-sm-9"><code>@_codigoOrigen</code></dd>
+                    <dt class="col-sm-3">Campo lógico:</dt>
+                    <dd class="col-sm-9"><code>@_traduccion.CampoLogico</code></dd>
+                    <dt class="col-sm-3">Valor destino (Visma):</dt>
+                    <dd class="col-sm-9"><strong class="text-primary">@_traduccion.ValorDestino</strong></dd>
+                    <dt class="col-sm-3">Vigencia:</dt>
+                    <dd class="col-sm-9">
+                        @if (_traduccion.EsVigente)
+                        {
+                            <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle">Vigente</span>
+                        }
+                        else
+                        {
+                            <span class="badge bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle">Retirada (inactiva)</span>
+                        }
+                    </dd>
+                    <dt class="col-sm-3">Provenance:</dt>
+                    <dd class="col-sm-9">
+                        <span class="badge @(_traduccion.Origen == "AUTO" ? "bg-success-subtle text-success-emphasis border border-success-subtle" : "bg-warning-subtle text-warning-emphasis border border-warning-subtle")">
+                            @_traduccion.Origen
+                        </span>
+                    </dd>
+                    <dt class="col-sm-3">Endpoint catálogo:</dt>
+                    <dd class="col-sm-9">
+                        @if (_traduccion.EndpointIDDestino.HasValue)
+                        {
+                            var ep = _endpoints.FirstOrDefault(x => x.EndpointID == _traduccion.EndpointIDDestino);
+                            <span>@ep?.NombreEndpoint (#@_traduccion.EndpointIDDestino)</span>
+                        }
+                        else
+                        {
+                            <span class="text-muted">–</span>
+                        }
+                    </dd>
+                    <dt class="col-sm-3">Creada:</dt>
+                    <dd class="col-sm-9"><span class="small text-muted">@(_traduccion.FechaCreacion?.ToLocalTime().ToString("dd/MM/yyyy HH:mm") ?? "–")</span></dd>
+                    <dt class="col-sm-3">Modificada:</dt>
+                    <dd class="col-sm-9"><span class="small text-muted">@(_traduccion.FechaModificacion?.ToLocalTime().ToString("dd/MM/yyyy HH:mm") ?? "–")</span></dd>
+                </dl>
+            </div>
+        </div>
+    }
+}
+@code {
+    List<TenantRow> _tenants = new();
+    string _tenantSel = string.Empty;
+    List<ConfigCatalogoDominio> _dominios = new();
+    int _dominioSel = 0;
+    string _codigoOrigen = string.Empty;
+    List<ConfigCodigoEquivalencia> _equivs = new();
+    List<ConfigEndpoint> _endpoints = new();
+    ConfigCodigoEquivalencia? _traduccion = null;
+    bool _traduccionValida = false;
+    bool _loading = false;
+    string _msg = string.Empty;
+    string _msgClass = "alert-info";
+    protected override async Task OnInitializedAsync()
+    {
+        _tenants = (await Repo.GetTenantsAsync())
+            .Where(t => !string.IsNullOrWhiteSpace(t.TenantCode))
+            .GroupBy(t => t.TenantCode)
+            .Select(g => g.First())
+            .OrderBy(t => t.NombreTenant ?? t.TenantCode, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        _tenantSel = _tenants.FirstOrDefault()?.TenantCode ?? string.Empty;
+        _dominios = await Repo.GetCatalogoDominiosAsync();
+        _dominioSel = _dominios.FirstOrDefault()?.DominioID ?? 0;
+        _endpoints = (await Repo.GetAllEndpointsAsync())
+            .Where(e => StagingSchema.EsTablaCatalogo(e.TablaStagingDestino))
+            .OrderBy(e => e.NombreEndpoint, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        await CargarEquivalenciasAsync();
+    }
+    async Task OnTenantChangeAsync()
+    {
+        _codigoOrigen = string.Empty;
+        _traduccion = null;
+        await CargarEquivalenciasAsync();
+    }
+    async Task CargarEquivalenciasAsync()
+    {
+        _msg = string.Empty;
+        if (_dominioSel <= 0 || string.IsNullOrEmpty(_tenantSel)) { _equivs = new(); return; }
+        _equivs = await Repo.GetCodigoEquivalenciasAsync(_tenantSel, _dominioSel, soloVigentes: false);
+    }
+    async Task TraducirAsync()
+    {
+        _msg = string.Empty;
+        _traduccion = null;
+        _loading = true;
+        try
+        {
+            if (string.IsNullOrEmpty(_tenantSel) || _dominioSel <= 0)
+            {
+                Fail("Seleccione tenant y dominio.");
+                return;
+            }
+            // Buscar la equivalencia para este código origen
+            // Prioridad: equivalencia exacta, luego default (CodigoOrigen vacío)
+            var exacta = _equivs.FirstOrDefault(e =>
+                e.EsVigente &&
+                string.Equals(e.CodigoOrigen, _codigoOrigen, StringComparison.OrdinalIgnoreCase));
+            if (exacta != null)
+            {
+                _traduccion = exacta;
+                _traduccionValida = true;
+                Ok($"Traducción encontrada: '{_codigoOrigen}' → '{_traduccion.ValorDestino}'");
+            }
+            else
+            {
+                // Buscar default
+                var @default = _equivs.FirstOrDefault(e =>
+                    e.EsVigente &&
+                    string.IsNullOrWhiteSpace(e.CodigoOrigen));
+                if (@default != null)
+                {
+                    _traduccion = @default;
+                    _traduccionValida = true;
+                    Ok($"Traducción por defecto: '{_codigoOrigen}' → '{_traduccion.ValorDestino}'");
+                }
+                else
+                {
+                    _traduccionValida = false;
+                    Fail($"Sin equivalencia para '{_codigoOrigen}' ni valor por defecto en este dominio/tenant.");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Fail($"Error: {ex.Message}");
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+    void Ok(string m) { _msgClass = "alert-success"; _msg = m; }
+    void Fail(string m) { _msgClass = "alert-danger"; _msg = m; }
+}

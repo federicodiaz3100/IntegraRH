@@ -33,91 +33,372 @@
         <span>Cargando ejecuciones...</span>
     </div>
 }
-else if (!_pendientes.Any())
-{
-    <div class="alert alert-success border-0 shadow-sm">
-        <i class="bi bi-check-circle me-2"></i>
-        No hay interfaces pendientes. El motor está al día.
-    </div>
-}
 else
 {
-    <!-- Interfaces pendientes ahora -->
+    <!-- Tabs: Atrasadas, Próximas 24h, Historial -->
     <div class="card border-0 shadow-sm mb-4">
-        <div class="card-header bg-white border-bottom d-flex justify-content-between">
-            <h5 class="mb-0">
-                <i class="bi bi-clock-history me-2 text-warning"></i>
-                Pendientes ahora
-            </h5>
-            <span class="badge bg-warning text-dark">@_pendientes.Count</span>
-        </div>
-        <div class="card-body p-0">
-            <table class="table table-hover mb-0">
-                <thead class="table-light">
-                    <tr>
-                        <th>Interfaz</th>
-                        <th>Intervalo</th>
-                        <th>Última ejecución</th>
-                        <th>Próxima programada</th>
-                        <th>Atraso</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @foreach (var i in _pendientes)
-                    {
-                        <tr>
-                            <td class="fw-semibold">@i.NombreInterface</td>
-                            <td>
-                                <span class="badge bg-secondary">
-                                    @i.IntervaloTiempo @i.TipoUnidadTiempo.ToLower()
-                                </span>
-                            </td>
-                            <td class="text-muted small">
-                                @(i.UltimaEjecucion.LocalFmt("dd/MM/yy HH:mm:ss", "Nunca"))
-                            </td>
-                            <td class="text-muted small">
-                                @(i.ProximaEjecucion.LocalFmt("dd/MM/yy HH:mm:ss", "Inmediata"))
-                            </td>
-                            <td>
-                                @{
-                                    var ref_ = i.ProximaEjecucion ?? DateTime.UtcNow;
-                                    var min  = (int)(DateTime.UtcNow - ref_).TotalMinutes;
+        <ul class="nav nav-tabs card-header bg-white border-bottom" role="tablist">
+            <li class="nav-item" role="presentation">
+                <button class="nav-link @(_activeTab == "atrasadas" ? "active" : "")" 
+                        id="tab-atrasadas" 
+                        data-bs-toggle="tab" 
+                        data-bs-target="#atrasadas"
+                        @onclick="@(() => SetActiveTab("atrasadas"))">
+                    <i class="bi bi-exclamation-triangle me-1 text-danger"></i>Atrasadas
+                    <span class="badge bg-danger ms-2">@_atrasadas.Count</span>
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link @(_activeTab == "proximas" ? "active" : "")" 
+                        id="tab-proximas" 
+                        data-bs-toggle="tab" 
+                        data-bs-target="#proximas"
+                        @onclick="@(() => SetActiveTab("proximas"))">
+                    <i class="bi bi-calendar-event me-1 text-info"></i>Próximas 24h
+                    <span class="badge bg-info ms-2">@_proximas24h.Count</span>
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link @(_activeTab == "historial" ? "active" : "")" 
+                        id="tab-historial" 
+                        data-bs-toggle="tab" 
+                        data-bs-target="#historial"
+                        @onclick="@(() => SetActiveTab("historial"))">
+                    <i class="bi bi-clock-history me-1 text-secondary"></i>Historial
+                    <span class="badge bg-secondary ms-2">@_historialBatches.Count</span>
+                </button>
+            </li>
+        </ul>
+
+        <div class="tab-content">
+            <!-- Tab: Atrasadas -->
+            <div class="tab-pane fade @(_activeTab == "atrasadas" ? "show active" : "")" id="atrasadas">
+                @if (!_atrasadas.Any())
+                {
+                    <div class="card-body">
+                        <div class="alert alert-success mb-0">
+                            <i class="bi bi-check-circle me-2"></i>
+                            No hay interfaces atrasadas.
+                        </div>
+                    </div>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table table-hover mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Interfaz</th>
+                                    <th>Intervalo</th>
+                                    <th>Última ejecución</th>
+                                    <th>Próxima programada</th>
+                                    <th>Atraso</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var i in _atrasadas)
+                                {
+                                    <tr class="table-danger">
+                                        <td class="fw-semibold">@i.NombreInterface</td>
+                                        <td>
+                                            <span class="badge bg-secondary">
+                                                @i.IntervaloTiempo @i.TipoUnidadTiempo.ToLower()
+                                            </span>
+                                        </td>
+                                        <td class="text-muted small">
+                                            @(i.UltimaEjecucion.LocalFmt("dd/MM/yy HH:mm:ss", "Nunca"))
+                                        </td>
+                                        <td class="text-muted small">
+                                            @(i.ProximaEjecucion.LocalFmt("dd/MM/yy HH:mm:ss", "Inmediata"))
+                                        </td>
+                                        <td>
+                                            @{
+                                                var ref_ = i.ProximaEjecucion ?? DateTime.UtcNow;
+                                                var min  = (int)(DateTime.UtcNow - ref_).TotalMinutes;
+                                            }
+                                            <span class="badge bg-danger">
+                                                +@min min
+                                            </span>
+                                        </td>
+                                    </tr>
                                 }
-                                <span class="badge @(min > 30 ? "bg-danger" : min > 5 ? "bg-warning text-dark" : "bg-success")">
-                                    @if (min > 0) { <text>+@min min</text> } else { <text>Lista</text> }
-                                </span>
-                            </td>
-                        </tr>
-                    }
-                </tbody>
-            </table>
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+
+            <!-- Tab: Próximas 24h -->
+            <div class="tab-pane fade @(_activeTab == "proximas" ? "show active" : "")" id="proximas">
+                @if (!_proximas24h.Any())
+                {
+                    <div class="card-body">
+                        <div class="alert alert-info mb-0">
+                            <i class="bi bi-calendar-event me-2"></i>
+                            No hay interfaces programadas para las próximas 24 horas.
+                        </div>
+                    </div>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table table-hover mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Interfaz</th>
+                                    <th>Intervalo</th>
+                                    <th>Última ejecución</th>
+                                    <th>Próxima programada</th>
+                                    <th>Tiempo restante</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var i in _proximas24h)
+                                {
+                                    <tr class="table-info">
+                                        <td class="fw-semibold">@i.NombreInterface</td>
+                                        <td>
+                                            <span class="badge bg-secondary">
+                                                @i.IntervaloTiempo @i.TipoUnidadTiempo.ToLower()
+                                            </span>
+                                        </td>
+                                        <td class="text-muted small">
+                                            @(i.UltimaEjecucion.LocalFmt("dd/MM/yy HH:mm:ss", "Nunca"))
+                                        </td>
+                                        <td class="text-muted small">
+                                            @(i.ProximaEjecucion.LocalFmt("dd/MM/yy HH:mm:ss", "Inmediata"))
+                                        </td>
+                                        <td>
+                                            @{
+                                                var ref_ = i.ProximaEjecucion ?? DateTime.UtcNow;
+                                                var min  = (int)(ref_ - DateTime.UtcNow).TotalMinutes;
+                                            }
+                                            <span class="badge @(min < 5 ? "bg-warning text-dark" : "bg-info")">
+                                                En @min min
+                                            </span>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+
+            <!-- Tab: Historial -->
+            <div class="tab-pane fade @(_activeTab == "historial" ? "show active" : "")" id="historial">
+                <!-- Tabla Historial -->
+                @if (!_historialBatches.Any())
+                {
+                    <div class="card-body">
+                        <div class="alert alert-info mb-0">
+                            <i class="bi bi-info-circle me-2"></i>
+                            No hay ejecuciones registradas.
+                        </div>
+                    </div>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table table-hover mb-0 table-sm">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Lote</th>
+                                    <th>Interfaz</th>
+                                    <th>Estado</th>
+                                    <th>Inicio</th>
+                                    <th>Fin</th>
+                                    <th>Duración</th>
+                                    <th>Registros</th>
+                                    <th>Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach(var batch in _historialBatches)
+                                {
+                                    <tr>
+                                        <td class="fw-semibold">@batch.LoteID</td>
+                                        <td>@batch.NombreInterface</td>
+                                        <td>
+                                            <span class="@batch.EstadoClass">@batch.Estado</span>
+                                        </td>
+                                        <td class="small text-muted">
+                                            @(batch.FechaInicio.LocalFmt("dd/MM HH:mm:ss"))
+                                        </td>
+                                        <td class="small text-muted">
+                                            @(batch.FechaFin?.LocalFmt("dd/MM HH:mm:ss") ?? "—")
+                                        </td>
+                                        <td class="small">
+                                            <span class="badge bg-secondary">@batch.DuracionFormato</span>
+                                        </td>
+                                        <td class="small text-center">
+                                            <span class="badge bg-info" title="Total procesados">
+                                                @batch.TotalRegistrosProcesados
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <button class="btn btn-xs btn-outline-primary" 
+                                                    @onclick="() => ShowStepsModal(batch.LoteID)"
+                                                    title="Ver detalles de steps">
+                                                <i class="bi bi-info-circle"></i>
+                                            </button>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
         </div>
     </div>
 }
 
-<div class="alert alert-info border-0 shadow-sm">
-    <i class="bi bi-tools me-2"></i>
-    <strong>Próximamente:</strong> historial de ejecuciones con filtros por estado,
-    detalle de steps y registro de paginación por lote.
-</div>
+<!-- Modal: Detalles de Steps -->
+@if (_showStepsModal)
+{
+    <div class="modal fade show" style="display: block; background-color: rgba(0,0,0,0.5);" role="dialog" aria-modal="true">
+        <div class="modal-dialog modal-xl" style="max-height: 90vh; display: flex; flex-direction: column;">
+            <div class="modal-content" style="display: flex; flex-direction: column; height: 100%;">
+                <div class="modal-header">
+                    <h5 class="modal-title">Detalles del Lote #@_selectedBatchId (@_modalSteps.Count steps)</h5>
+                    <button type="button" class="btn-close" @onclick="CloseStepsModal"></button>
+                </div>
+                <div class="modal-body" style="flex: 1; overflow-y: auto; padding: 0;">
+                    @if (!_modalSteps.Any())
+                    {
+                        <div class="alert alert-info mb-0 m-3">
+                            <i class="bi bi-info-circle me-2"></i>
+                            No hay steps registrados para este lote.
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="table-responsive" style="margin: 0;">
+                            <table class="table table-sm mb-0 table-hover">
+                                <thead class="table-light sticky-top">
+                                    <tr>
+                                        <th style="width: 8%;">Step</th>
+                                        <th style="width: 30%;">Nombre</th>
+                                        <th style="width: 15%;">Estado</th>
+                                        <th style="width: 12%;">Duración</th>
+                                        <th style="width: 10%;">HTTP</th>
+                                        <th style="width: 25%;">Detalles</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach(var step in _modalSteps)
+                                    {
+                                        <tr class="@step.EstadoClass">
+                                            <td class="fw-semibold">@step.PasoNumero</td>
+                                            <td>@step.NombrePaso</td>
+                                            <td>
+                                                <span class="@step.EstadoBadgeClass">
+                                                    @step.EstadoPaso
+                                                </span>
+                                            </td>
+                                            <td class="small">@(step.DuracionFormato)</td>
+                                            <td class="small">
+                                                @if(step.HTTP_StatusCode.HasValue)
+                                                {
+                                                    <span class="badge @(step.HTTP_StatusCode >= 200 && step.HTTP_StatusCode < 300 ? "bg-success" : "bg-danger")">
+                                                        @step.HTTP_StatusCode
+                                                    </span>
+                                                }
+                                                else
+                                                {
+                                                    <span class="text-muted small">—</span>
+                                                }
+                                            </td>
+                                            <td class="small text-muted">
+                                                @if(step.TieneError)
+                                                {
+                                                    <span title="@step.DetalleError" style="cursor: help;">
+                                                        <i class="bi bi-exclamation-circle text-danger"></i>
+                                                        @(step.DetalleError?.Substring(0, Math.Min(30, step.DetalleError?.Length ?? 0)) ?? "")...
+                                                    </span>
+                                                }
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" @onclick="CloseStepsModal">
+                        Cerrar
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
 
 @code {
     bool _loading      = true;
     bool _autoRefresh  = false;
-    List<IntegraRH.Core.Models.ConfigInterface> _pendientes = new();
+    string _activeTab  = "atrasadas";
+    List<IntegraRH.Core.Models.ConfigInterface> _atrasadas = new();
+    List<IntegraRH.Core.Models.ConfigInterface> _proximas24h = new();
+    
+    // Fase 5: Historial
+    List<IntegraRH.Core.Models.ExecutionBatchDTO> _historialBatches = new();
+    List<IntegraRH.Core.Models.ExecutionStepDTO> _modalSteps = new();
+    bool _showStepsModal = false;
+    int _selectedBatchId = 0;
+    
     System.Timers.Timer? _timer;
 
-    protected override async Task OnInitializedAsync() => await Refresh();
+    protected override async Task OnInitializedAsync()
+    {
+        await Refresh();
+    }
 
     async Task Refresh()
     {
-        _loading    = true;
-        _pendientes = await Repo.GetInterfacesPendientesAsync();
-        _loading    = false;
-        // NO llamar StateHasChanged() aquí: Refresh() corre tanto desde el Dispatcher
-        // (OnInitialized, donde Blazor re-renderiza solo) como desde el hilo del Timer de
-        // auto-refresh, que ya hace InvokeAsync(StateHasChanged). Llamarlo directo aquí
-        // lanzaba "The current thread is not associated with the Dispatcher" y tiraba el circuito.
+        _loading = true;
+        
+        // Fase 4: Pendientes
+        var pendientes = await Repo.GetInterfacesPendientesAsync();
+        
+        var now = DateTime.UtcNow;
+        var in24h = now.AddHours(24);
+        
+        _atrasadas = pendientes
+            .Where(i => (i.ProximaEjecucion ?? DateTime.MinValue) < now)
+            .OrderBy(i => i.ProximaEjecucion)
+            .ToList();
+        
+        _proximas24h = pendientes
+            .Where(i => i.ProximaEjecucion >= now && i.ProximaEjecucion <= in24h)
+            .OrderBy(i => i.ProximaEjecucion)
+            .ToList();
+        
+        // Fase 5: Historial
+        _historialBatches = await Repo.GetExecutionHistoryAsync(limit: 100);
+        
+        _loading = false;
+    }
+
+    async Task ShowStepsModal(int loteId)
+    {
+        _selectedBatchId = loteId;
+        _modalSteps = await Repo.GetExecutionStepsAsync(loteId);
+        _showStepsModal = true;
+    }
+
+    void CloseStepsModal()
+    {
+        _showStepsModal = false;
+        _modalSteps.Clear();
+        _selectedBatchId = 0;
+    }
+
+    void SetActiveTab(string tab)
+    {
+        _activeTab = tab;
     }
 
     void ToggleAutoRefresh()

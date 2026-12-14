@@ -1,0 +1,63 @@
+@using IntegraRH.Core.Models
+
+@code {
+    [Parameter]
+    public LogErrorDiagnostico? Error { get; set; }
+}
+
+<div class="card border-0 shadow-sm mb-3">
+    <div class="card-body">
+        <h5 class="card-title"><i class="bi bi-person-exclamation text-warning me-2"></i>Legajo Incompleto</h5>
+        
+        @if (Error?.CamposFaltantes.Any() == true)
+        {
+            <p class="text-muted small mb-3">
+                El legajo está incompleto. Faltan los siguientes campos:
+            </p>
+            
+            <div class="table-responsive mb-3">
+                <table class="table table-sm table-hover">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Campo Faltante</th>
+                            <th>Valor Actual</th>
+                            <th>Acción</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var campo in Error.CamposFaltantes)
+                        {
+                            var valor = Error.StagingData.TryGetValue(campo, out var v) ? v?.ToString() : "—";
+                            <tr>
+                                <td class="fw-semibold">@campo</td>
+                                <td><code class="small">@valor</code></td>
+                                <td>
+                                    <span class="badge bg-danger">FALTANTE</span>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="alert alert-info border-0">
+                <i class="bi bi-lightbulb me-2"></i>
+                <strong>Recomendación:</strong> @(Error?.AccionRecomendada ?? "Ir a Alta Legajo y llenar los campos faltantes")
+            </div>
+
+            @if (!string.IsNullOrEmpty(Error?.RutaAtajo))
+            {
+                <a href="@Error.RutaAtajo" class="btn btn-primary btn-sm" target="_blank">
+                    <i class="bi bi-box-arrow-up-right me-1"></i>Ir a Alta Legajo
+                </a>
+            }
+        }
+        else
+        {
+            <div class="alert alert-secondary mb-0">
+                <i class="bi bi-info-circle me-1"></i>
+                No hay información de campos faltantes disponible.
+            </div>
+        }
+    </div>
+</div>

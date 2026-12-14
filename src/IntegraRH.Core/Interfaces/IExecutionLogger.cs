@@ -126,4 +126,94 @@ public interface IExecutionLogger
     Task ActualizarProximaEjecucionAsync(
         int interfaceID,
         CancellationToken ct = default);
+
+    // ── Métricas y Observabilidad ──────────────────────────────────────────────
+
+    /// <summary>
+    /// Registra métricas agregadas de llamadas HTTP inbound (entrada).
+    /// Usado para observabilidad: total de llamadas, duración, status codes, etc.
+    /// </summary>
+    Task InsertInboundMetricsAsync(
+        LogInboundMetrics metricas,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// Registra métricas agregadas de payloads despachados (salida).
+    /// Usado para observabilidad: estado de envíos, status codes, duración promedio.
+    /// </summary>
+    Task InsertOutboundMetricsAsync(
+        LogOutboundMetrics metricas,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// Registra resumen agregado de códigos de reconciliación (C1-C7).
+    /// Usado para observabilidad de reconciliaciones.
+    /// </summary>
+    Task InsertReconciliacionResumenAsync(
+        LogReconciliacionResumen resumen,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// Registra parámetros dinámicos consumidos en el lote.
+    /// Usado para auditoría de qué parámetros se utilizaron (headers, query params, variables).
+    /// </summary>
+    Task InsertParametrosConsumidosAsync(
+        List<LogParametrosConsumidos> parametros,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// Registra el valor de un checkpoint (watermark) aplicado en la ejecución.
+    /// Usado para auditoría de procesamiento incremental y detección de brechas.
+    /// </summary>
+    Task InsertCheckpointAplicadoAsync(
+        LogCheckpointAplicado checkpoint,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// Registra detalles granulares de rechazos de validación.
+    /// No sólo cuenta, sino detalle por entidad: qué falló, por qué, y qué se esperaba.
+    /// </summary>
+    Task InsertRechazoDetalleAsync(
+        List<LogRechazoDetalle> rechazos,
+        CancellationToken ct = default);
+
+    // ── Diagnóstico Central ────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Registra un error con contexto INTEGRAL: datos, campos faltantes, acción recomendada,
+    /// y atajos navegables para resolver rápidamente.
+    /// 
+    /// Esta es la TABLA CENTRAL de diagnóstico: captura TODO en el momento que ocurre.
+    /// Motor → Log_ErrorDiagnostico → UI (solo proyecta datos, sin lógica).
+    /// 
+    /// <paramref name="error"/> debe contener:
+    /// - TipoError, EstadoError
+    /// - StagingDataJson (snapshot del registro en staging)
+    /// - CamposFaltantesJson (array JSON de campos que faltaron)
+    /// - AccionRecomendada (texto para operador)
+    /// - RutaAtajo, TipoAtajo, ContextoAtaljoJson (información de navegación directa)
+    /// </summary>
+    Task<int> InsertErrorDiagnosticoAsync(
+        LogErrorDiagnostico error,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// Actualiza la RutaAtajo de un error ya insertado.
+    /// Se usa después de insertar para asignar la URL con el ID conocido.
+    /// </summary>
+    Task UpdateErrorRutaAtaljoAsync(long errorDiagnosticoID, string? rutaAtajo, CancellationToken ct = default);
+
+    /// <summary>
+    /// Registra cambios en la configuración del sistema (auditoría).
+    /// Permite reconstruir la configuración en un punto histórico.
+    /// Llamar desde servicios de configuración cuando se modifiquen endpoints, interfaces, etc.
+    /// </summary>
+    Task InsertAuditoriaConfiguracionAsync(
+        string tablaAfectada,
+        string operacionTipo,  // INSERT | UPDATE | DELETE
+        string registroID,
+        string? camposAnterior,  // JSON
+        string? camposNuevo,     // JSON
+        string? motivo = null,
+        CancellationToken ct = default);
 }

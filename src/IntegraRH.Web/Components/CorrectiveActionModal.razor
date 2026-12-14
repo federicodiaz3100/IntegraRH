@@ -1,0 +1,278 @@
+@using IntegraRH.Core.Models
+@using System.Text.Json
+
+<div class="modal @(IsOpen ? "show d-block" : "")" style="@(IsOpen ? "background: rgba(0,0,0,0.5);" : "display: none;")">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">
+                    <i class="bi bi-tools me-2 text-primary"></i>
+                    Acción Correctiva — @GetDictionaryValue("campo")
+                </h5>
+                <button type="button" class="btn-close" @onclick="Close"></button>
+            </div>
+
+            <div class="modal-body">
+                @if (CurrentBloqueo != null)
+                {
+                    <!-- Resumen del bloqueo -->
+                    <div class="alert alert-warning mb-3">
+                        <strong>Problema:</strong> @GetDictionaryValue("descripcion")
+                        @{
+                            var valorOrigen = GetDictionaryValue("valorOrigen");
+                            if (!string.IsNullOrEmpty(valorOrigen))
+                            {
+                                <div class="small mt-2">
+                                    <strong>Valor origen:</strong> <code>@valorOrigen</code>
+                                </div>
+                            }
+                            var valorEsperado = GetDictionaryValue("valorEsperado");
+                            if (!string.IsNullOrEmpty(valorEsperado))
+                            {
+                                <div class="small">
+                                    <strong>Valor esperado:</strong> <code>@valorEsperado</code>
+                                </div>
+                            }
+                        }
+                    </div>
+
+                    <!-- Tabs de acciones -->
+                    <ul class="nav nav-tabs mb-3" role="tablist">
+                        @if (GetActionSuggestions().Contains("editar_staging"))
+                        {
+                            <li class="nav-item" role="presentation">
+                                <button class="nav-link @(CurrentTab == "edit-staging" ? "active" : "")" 
+                                        @onclick="@(() => CurrentTab = "edit-staging")" 
+                                        type="button" role="tab">
+                                    <i class="bi bi-pencil me-1"></i>Editar en Staging
+                                </button>
+                            </li>
+                        }
+                        @if (GetActionSuggestions().Contains("crear_mapeo"))
+                        {
+                            <li class="nav-item" role="presentation">
+                                <button class="nav-link @(CurrentTab == "create-mapping" ? "active" : "")" 
+                                        @onclick="@(() => CurrentTab = "create-mapping")" 
+                                        type="button" role="tab">
+                                    <i class="bi bi-arrow-left-right me-1"></i>Crear Mapeo
+                                </button>
+                            </li>
+                        }
+                        @if (GetActionSuggestions().Contains("agregar_catalogo"))
+                        {
+                            <li class="nav-item" role="presentation">
+                                <button class="nav-link @(CurrentTab == "add-catalog" ? "active" : "")" 
+                                        @onclick="@(() => CurrentTab = "add-catalog")" 
+                                        type="button" role="tab">
+                                    <i class="bi bi-tags me-1"></i>Agregar a Catálogo
+                                </button>
+                            </li>
+                        }
+                    </ul>
+
+                    <!-- Tab content: Editar Staging -->
+                    @if (CurrentTab == "edit-staging")
+                    {
+                        <div class="tab-pane active">
+                            <div class="mb-3">
+                                <label class="form-label"><strong>Valor actual en staging:</strong></label>
+                                <input type="text" class="form-control" value="@GetDictionaryValue("valorOrigen")" disabled />
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label"><strong>Nuevo valor:</strong></label>
+                                <input type="text" class="form-control" @bind="EditStagingNewValue" placeholder="Ingresa el valor corregido" />
+                            </div>
+                            <div class="alert alert-info small">
+                                <i class="bi bi-info-circle me-1"></i>
+                                Este cambio se aplicará al registro en staging. Después podrás reintentar el transform.
+                            </div>
+                        </div>
+                    }
+
+                    <!-- Tab content: Crear Mapeo -->
+                    @if (CurrentTab == "create-mapping")
+                    {
+                        <div class="tab-pane active">
+                            <div class="mb-3">
+                                <label class="form-label"><strong>Campo de origen:</strong></label>
+                                <input type="text" class="form-control" value="@GetDictionaryValue("campo")" disabled />
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label"><strong>Campo en destino:</strong></label>
+                                <input type="text" class="form-control" @bind="CreateMappingDestField" 
+                                       placeholder="Nombre del campo en el sistema destino" />
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label"><strong>Transformación (opcional):</strong></label>
+                                <input type="text" class="form-control" @bind="CreateMappingTransform" 
+                                       placeholder="Ej: xlate:TIPO_CONTRATO:VISMA" />
+                                <small class="form-text text-muted">Deja vacío para mapeo directo</small>
+                            </div>
+                            <div class="alert alert-info small">
+                                <i class="bi bi-info-circle me-1"></i>
+                                Se creará un mapeo en Config_TransformMappings. Después podrás reintentar el transform.
+                            </div>
+                        </div>
+                    }
+
+                    <!-- Tab content: Agregar a Catálogo -->
+                    @if (CurrentTab == "add-catalog")
+                    {
+                        <div class="tab-pane active">
+                            <div class="mb-3">
+                                <label class="form-label"><strong>Valor origen a mapear:</strong></label>
+                                <input type="text" class="form-control" value="@GetDictionaryValue("valorOrigen")" disabled />
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label"><strong>Dominio de catálogo:</strong></label>
+                                <input type="text" class="form-control" @bind="AddCatalogDomain" 
+                                       placeholder="Ej: TIPO_CONTRATO, ESTADO_CIVIL" />
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label"><strong>Valor equivalente en destino:</strong></label>
+                                <input type="text" class="form-control" @bind="AddCatalogEquivalent" 
+                                       placeholder="Valor que debe usarse en el destino" />
+                            </div>
+                            <div class="alert alert-info small">
+                                <i class="bi bi-info-circle me-1"></i>
+                                Se agregará a Config_CodigoEquivalencias. Después podrás reintentar el transform.
+                            </div>
+                        </div>
+                    }
+                }
+            </div>
+
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" @onclick="Close">Cancelar</button>
+                <button type="button" class="btn btn-primary" @onclick="ApplyCorrection" disabled="@IsApplying">
+                    @if (IsApplying)
+                    {
+                        <span class="spinner-border spinner-border-sm me-2"></span>
+                        <span>Aplicando...</span>
+                    }
+                    else
+                    {
+                        <span><i class="bi bi-check-circle me-1"></i>Aplicar Corrección</span>
+                    }
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public bool IsOpen { get; set; }
+
+    [Parameter]
+    public Dictionary<string, object>? CurrentBloqueo { get; set; }
+
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+
+    [Parameter]
+    public EventCallback<(string Action, Dictionary<string, string> Data)> OnApply { get; set; }
+
+    private string CurrentTab = "edit-staging";
+    private bool IsApplying = false;
+
+    // Estados para cada acción
+    private string EditStagingNewValue = "";
+    private string CreateMappingDestField = "";
+    private string CreateMappingTransform = "";
+    private string AddCatalogDomain = "";
+    private string AddCatalogEquivalent = "";
+
+    private string GetDictionaryValue(string key)
+    {
+        if (CurrentBloqueo == null)
+            return "";
+        
+        if (CurrentBloqueo.TryGetValue(key, out var value))
+            return value?.ToString() ?? "";
+        
+        return "";
+    }
+
+    private List<string> GetActionSuggestions()
+    {
+        if (CurrentBloqueo == null)
+            return new();
+        
+        if (CurrentBloqueo.TryGetValue("accionesSugeridas", out var value))
+        {
+            if (value is List<string> list)
+                return list;
+            if (value is System.Text.Json.JsonElement je)
+            {
+                try
+                {
+                    return System.Text.Json.JsonSerializer.Deserialize<List<string>>(je.GetRawText()) ?? new();
+                }
+                catch { }
+            }
+        }
+        
+        return new();
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (IsOpen && CurrentBloqueo != null)
+        {
+            CurrentTab = GetActionSuggestions().FirstOrDefault() ?? "edit-staging";
+            ResetFields();
+        }
+    }
+
+    private void ResetFields()
+    {
+        EditStagingNewValue = "";
+        CreateMappingDestField = "";
+        CreateMappingTransform = "";
+        AddCatalogDomain = "";
+        AddCatalogEquivalent = "";
+    }
+
+    private async Task Close()
+    {
+        await OnClose.InvokeAsync();
+    }
+
+    private async Task ApplyCorrection()
+    {
+        IsApplying = true;
+        try
+        {
+            var data = new Dictionary<string, string>();
+
+            if (CurrentTab == "edit-staging")
+            {
+                data["action"] = "editar_staging";
+                data["campo"] = GetDictionaryValue("campo");
+                data["nuevoValor"] = EditStagingNewValue;
+            }
+            else if (CurrentTab == "create-mapping")
+            {
+                data["action"] = "crear_mapeo";
+                data["campoOrigen"] = GetDictionaryValue("campo");
+                data["campoDestino"] = CreateMappingDestField;
+                data["transformacion"] = CreateMappingTransform;
+            }
+            else if (CurrentTab == "add-catalog")
+            {
+                data["action"] = "agregar_catalogo";
+                data["dominio"] = AddCatalogDomain;
+                data["valorOrigen"] = GetDictionaryValue("valorOrigen");
+                data["valorEquivalente"] = AddCatalogEquivalent;
+            }
+
+            await OnApply.InvokeAsync((CurrentTab, data));
+            await Close();
+        }
+        finally
+        {
+            IsApplying = false;
+        }
+    }
+}

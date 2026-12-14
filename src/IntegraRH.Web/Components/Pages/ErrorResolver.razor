@@ -1,0 +1,192 @@
+@page "/error-resolver/{ErrorId:int}"
+@using IntegraRH.Core.Interfaces
+@using IntegraRH.Core.Models
+@inject IRepository Repo
+@inject ILogger<ErrorResolver> Logger
+@inject NavigationManager Navigation
+
+<PageTitle>Resolver Error — IntegraRH</PageTitle>
+
+<div class="d-flex flex-column" style="height: auto; min-height: 100%; overflow: visible;">
+    <div class="d-flex justify-content-between align-items-center mb-3 flex-shrink-0">
+        <h1 class="h3 mb-0"><i class="bi bi-wrench me-2 text-danger"></i>Resolver Error</h1>
+        <a href="/diagnostico" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-left me-1"></i>Volver</a>
+    </div>
+
+    @if (_loading)
+    {
+        <div class="d-flex align-items-center gap-2 text-muted">
+            <div class="spinner-border spinner-border-sm"></div>
+            <span>Cargando error...</span>
+        </div>
+    }
+    else if (_error == null)
+    {
+        <div class="alert alert-danger border-0 shadow-sm">
+            <i class="bi bi-exclamation-triangle me-2"></i>
+            No se encontró el error #@ErrorId
+        </div>
+    }
+    else
+    {
+        <!-- Cabecera de Contexto -->
+        <div class="card border-0 shadow-sm mb-3 flex-shrink-0">
+            <div class="card-body py-3">
+                <div class="d-flex flex-wrap gap-4 align-items-center">
+                    <div>
+                        <small class="text-muted d-block">Lote</small>
+                        <strong>#@_error.LoteID</strong>
+                    </div>
+                    <div>
+                        <small class="text-muted d-block">Tipo de Error</small>
+                        <span class="@_error.TipoErrorClass">@_error.TipoError</span>
+                    </div>
+                    <div>
+                        <small class="text-muted d-block">Estado</small>
+                        <span class="@_error.EstadoErrorClass">@_error.EstadoError</span>
+                    </div>
+                    <div>
+                        <small class="text-muted d-block">Paso</small>
+                        <span class="small">@(_error.NombrePaso) (Paso @_error.Paso_OrdenEjecucion)</span>
+                    </div>
+                    <div>
+                        <small class="text-muted d-block">Fecha</small>
+                        <span class="small">@_error.FechaError.ToString("dd/MM HH:mm:ss")</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Detalle del Error -->
+        @if (!string.IsNullOrEmpty(_error.DetalleError))
+        {
+            <div class="card border-0 shadow-sm mb-3">
+                <div class="card-body">
+                    <h6 class="card-title text-muted"><i class="bi bi-info-circle me-1"></i>Detalle del Error</h6>
+                    <div class="alert alert-light border mb-0">
+                        <code class="small">@_error.DetalleError</code>
+                    </div>
+                </div>
+            </div>
+        }
+
+        <!-- Panel de Diagnóstico Interactivo (según tipo de error) -->
+        <div class="mb-3">
+            @switch (_error.TipoError)
+            {
+                case "LEGAJO_INCOMPLETO":
+                    <ErrorDiagnosisLegajoIncompleto Error="_error" />
+                    break;
+
+                case "TRANSFORM_FALLO":
+                    <ErrorDiagnosisTransformFallo Error="_error" />
+                    break;
+
+                case "INBOUND_FALLO":
+                    <ErrorDiagnosisInboundFallo Error="_error" />
+                    break;
+
+                case "VALIDACION_FALLIDA":
+                    <ErrorDiagnosisValidacionFallida Error="_error" />
+                    break;
+
+                case "PARAMETRO_FALTANTE":
+                    <ErrorDiagnosisParametroFaltante Error="_error" />
+                    break;
+
+                case "DEPENDENCIA_FALLIDA":
+                    <ErrorDiagnosisDependenciaFallida Error="_error" />
+                    break;
+
+                default:
+                    <div class="alert alert-secondary border-0 shadow-sm">
+                        <i class="bi bi-question-circle me-1"></i>
+                        Tipo de error desconocido: <strong>@_error.TipoError</strong>
+                    </div>
+                    break;
+            }
+        </div>
+
+        <!-- Acciones -->
+        <div class="d-flex gap-2 mt-3">
+            <button class="btn btn-primary" @onclick="ReejecutarPaso" disabled="@_reejecutando">
+                @if (_reejecutando)
+                {
+                    <span class="spinner-border spinner-border-sm me-2"></span>
+                    <span>Re-ejecutando<span>.</span><span>.</span><span>.</span></span>
+                }
+                else
+                {
+                    <span><i class="bi bi-arrow-clockwise me-1"></i>Re-ejecutar Paso</span>
+                }
+            </button>
+            <a href="/diagnostico" class="btn btn-outline-secondary">
+                <i class="bi bi-x-circle me-1"></i>Cancelar
+            </a>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter]
+    public int ErrorId { get; set; }
+
+    private LogErrorDiagnostico? _error;
+    private bool _loading = true;
+    private bool _reejecutando = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await CargarError();
+    }
+
+    private async Task CargarError()
+    {
+        _loading = true;
+        try
+        {
+            // Usar el nuevo método para obtener solo el error específico
+            var repo = Repo as IntegraRH.Data.Repositories.SqliteRepository;
+            if (repo != null)
+            {
+                _error = await repo.GetErrorDiagnosticoByIdAsync(ErrorId);
+            }
+            else
+            {
+                // Fallback: cargar todos (menos eficiente pero funciona)
+                var todosLosErrores = await Repo.GetTodosLosErroresDiagnosticoAsync();
+                _error = todosLosErrores.FirstOrDefault(e => e.ErrorDiagnosticoID == ErrorId);
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "[ErrorResolver] Error cargando error #{Id}", ErrorId);
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task ReejecutarPaso()
+    {
+        if (_error == null || _error.ErrorDiagnosticoID <= 0)
+            return;
+
+        _reejecutando = true;
+        try
+        {
+            // TODO: Implementar endpoint para reintentar
+            // Por ahora, solo recargamos
+            Logger.LogInformation("[ErrorResolver] Re-ejecutar paso {Paso} del lote {LoteId}",
+                _error.Paso_OrdenEjecucion, _error.LoteID);
+            
+            await Task.Delay(2000);
+            await CargarError();
+        }
+        finally
+        {
+            _reejecutando = false;
+        }
+    }
+}

@@ -1,0 +1,91 @@
+@using IntegraRH.Core.Interfaces
+@using IntegraRH.Core.Models
+@inject IRepository Repo
+
+<!-- Modal para Marcar Error como Resuelto -->
+<div class="modal @(Mostrar ? "show d-block" : "")" tabindex="-1" role="dialog" style="background-color: @(Mostrar ? "rgba(0,0,0,0.5)" : "transparent");">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header border-bottom">
+                <h5 class="modal-title">
+                    <i class="bi bi-check-circle text-success me-2"></i>Marcar Error como Resuelto
+                </h5>
+                <button type="button" class="btn-close" @onclick="CerrarModal"></button>
+            </div>
+            <div class="modal-body">
+                @if (Error != null)
+                {
+                    <div class="mb-3">
+                        <label class="form-label small text-muted"><strong>Error:</strong></label>
+                        <div class="alert alert-light border mb-0">
+                            <small>
+                                <strong>Lote #@Error.LoteID</strong> - @Error.TipoError
+                                <br />
+                                @Error.DetalleError
+                            </small>
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="auditNombre" class="form-label"><strong>Auditor (tu nombre)</strong></label>
+                        <input type="text" class="form-control" id="auditNombre" @bind="AuditNombre" placeholder="Escribir nombre..." />
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="notasResolucion" class="form-label"><strong>Notas de Resolución</strong></label>
+                        <textarea class="form-control" id="notasResolucion" rows="3" @bind="NotasResolucion" placeholder="Describir la acción tomada para resolver..."></textarea>
+                    </div>
+                }
+            </div>
+            <div class="modal-footer border-top">
+                <button type="button" class="btn btn-outline-secondary" @onclick="CerrarModal">
+                    Cancelar
+                </button>
+                <button type="button" class="btn btn-success" @onclick="GuardarResolucion" disabled="@(Guardando || string.IsNullOrWhiteSpace(AuditNombre))">
+                    @if (Guardando)
+                    {
+                        <span class="spinner-border spinner-border-sm me-2"></span>
+                        <span>Guardando<span>.</span><span>.</span><span>.</span></span>
+                    }
+                    else
+                    {
+                        <span><i class="bi bi-save me-1"></i>Guardar Resolución</span>
+                    }
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public bool Mostrar { get; set; }
+
+    [Parameter]
+    public LogErrorDiagnostico? Error { get; set; }
+
+    [Parameter]
+    public string AuditNombre { get; set; } = "";
+
+    [Parameter]
+    public string NotasResolucion { get; set; } = "";
+
+    [Parameter]
+    public bool Guardando { get; set; }
+
+    [Parameter]
+    public EventCallback OnCerrar { get; set; }
+
+    [Parameter]
+    public EventCallback OnGuardar { get; set; }
+
+    async Task CerrarModal()
+    {
+        await OnCerrar.InvokeAsync();
+    }
+
+    async Task GuardarResolucion()
+    {
+        await OnGuardar.InvokeAsync();
+    }
+}

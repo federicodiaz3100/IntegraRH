@@ -3,6 +3,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using IntegraRH.Core.Interfaces;
+using IntegraRH.Core.Models;
 using IntegraRH.Data.Repositories;
 using IntegraRH.Engine;
 using IntegraRH.Engine.Auth;
@@ -385,6 +386,25 @@ CREATE TABLE Log_OutboundDespachos (
         public Task ActualizarTokenAsync(int authID, string token, int? segundosExpiracion = null,
             DateTime? fechaExpiracionExacta = null, CancellationToken ct = default) => throw new NotSupportedException();
         public Task ActualizarProximaEjecucionAsync(int interfaceID, CancellationToken ct = default)
+            => throw new NotSupportedException();
+        public Task InsertInboundMetricsAsync(LogInboundMetrics metricas, CancellationToken ct = default)
+            => throw new NotSupportedException();
+        public Task InsertOutboundMetricsAsync(LogOutboundMetrics metricas, CancellationToken ct = default)
+            => throw new NotSupportedException();
+        public Task InsertReconciliacionResumenAsync(LogReconciliacionResumen resumen, CancellationToken ct = default)
+            => throw new NotSupportedException();
+        public Task InsertParametrosConsumidosAsync(List<LogParametrosConsumidos> parametros, CancellationToken ct = default)
+            => throw new NotSupportedException();
+        public Task InsertCheckpointAplicadoAsync(LogCheckpointAplicado checkpoint, CancellationToken ct = default)
+            => throw new NotSupportedException();
+        public Task InsertRechazoDetalleAsync(List<LogRechazoDetalle> rechazos, CancellationToken ct = default)
+            => throw new NotSupportedException();
+        public Task<int> InsertErrorDiagnosticoAsync(LogErrorDiagnostico error, CancellationToken ct = default)
+            => throw new NotSupportedException();
+        public Task UpdateErrorRutaAtaljoAsync(long errorDiagnosticoID, string? rutaAtajo, CancellationToken ct = default)
+            => throw new NotSupportedException();
+        public Task InsertAuditoriaConfiguracionAsync(string tablaAfectada, string operacionTipo, string registroID,
+            string? camposAnterior = null, string? camposNuevo = null, string? motivo = null, CancellationToken ct = default)
             => throw new NotSupportedException();
     }
 }

@@ -1,0 +1,46 @@
+@using IntegraRH.Core.Models
+
+<div class="card border-0 shadow-sm mb-3">
+    <div class="card-body">
+        <h5 class="card-title"><i class="bi bi-link-45deg text-danger me-2"></i>Fallo en Dependencia Externa</h5>
+        
+        <p class="text-muted small mb-3">
+            Una dependencia requerida para ejecutar este paso no está disponible o falló.
+        </p>
+
+        <div class="alert alert-light border mb-3">
+            <small><strong>Detalle del Error:</strong></small>
+            <code class="d-block small mt-2">@(Error?.DetalleError ?? "Sin información disponible")</code>
+        </div>
+
+        @if (Error?.HTTP_StatusCode.HasValue == true)
+        {
+            <div class="alert alert-light border mb-3">
+                <small><strong>HTTP Status Code:</strong></small>
+                <div class="mt-2">
+                    <span class="badge bg-danger">@Error.HTTP_StatusCode</span>
+                </div>
+            </div>
+        }
+
+        <div class="alert alert-warning border-0 mb-3">
+            <i class="bi bi-exclamation-triangle me-2"></i>
+            <strong>Causas posibles:</strong>
+            <ul class="mt-2 small mb-0">
+                <li>El servicio de integración está caído</li>
+                <li>Error en la conectividad de red</li>
+                <li>Configuración incorrecta del endpoint de dependencia</li>
+            </ul>
+        </div>
+
+        <div class="alert alert-info border-0">
+            <i class="bi bi-lightbulb me-2"></i>
+            <strong>Recomendación:</strong> Verificar disponibilidad de los servicios de integración.
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public LogErrorDiagnostico? Error { get; set; }
+}

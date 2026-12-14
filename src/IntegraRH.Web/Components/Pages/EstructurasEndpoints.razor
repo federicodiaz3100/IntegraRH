@@ -1,0 +1,102 @@
+@page "/estructuras/endpoints"
+@using IntegraRH.Core.Interfaces
+@using IntegraRH.Core.Models
+@inject IRepository Repo
+<PageTitle>Estructuras - Endpoints — IntegraRH</PageTitle>
+<ModoDevGuard />
+<div class="mb-4">
+    <h1><i class="bi bi-diagram-3 me-2 text-info"></i>Estructuras - Mapeo de Endpoints</h1>
+    <p class="text-muted small">Asigne endpoints SSFF para roles EMPLEADO e HISTORIAL.</p>
+</div>
+@if (_loading)
+{
+    <div class="d-flex align-items-center gap-2 text-muted">
+        <div class="spinner-border spinner-border-sm"></div>
+        <span>Cargando...</span>
+    </div>
+}
+else
+{
+    <div class="card border-0 shadow-sm">
+        <div class="card-body">
+            @if (!string.IsNullOrEmpty(_error))
+            {
+                <div class="alert alert-danger">@_error</div>
+            }
+            <p class="text-muted small mb-3">Seleccione un tenant para ver su configuración de endpoints.</p>
+            <div class="mb-3">
+                <label class="form-label">Tenant</label>
+                <select class="form-select" @onchange="OnTenantChanged">
+                    <option value="">– Seleccionar –</option>
+                    @foreach (var t in _tenants)
+                    {
+                        <option value="@t.TenantCode">@t.TenantCode</option>
+                    }
+                </select>
+            </div>
+            @if (!string.IsNullOrEmpty(_selectedTenant))
+            {
+                <div class="alert alert-info small">
+                    <strong>Endpoints para @_selectedTenant:</strong>
+                    <table class="table table-sm mt-2 mb-0">
+                        <tr>
+                            <td>EMPLEADO:</td>
+                            <td><strong>@(_epEmpleado?.NombreEndpoint ?? "–")</strong></td>
+                        </tr>
+                        <tr>
+                            <td>HISTORIAL:</td>
+                            <td><strong>@(_epHistorial?.NombreEndpoint ?? "–")</strong></td>
+                        </tr>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+}
+@code {
+    private bool _loading = true;
+    private string _error = "";
+    private string _selectedTenant = "";
+    private List<TenantRow> _tenants = new();
+    private ConfigEndpoint? _epEmpleado = null;
+    private ConfigEndpoint? _epHistorial = null;
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _tenants = (await Repo.GetTenantsAsync()).ToList();
+            _loading = false;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+            _loading = false;
+        }
+    }
+    private async Task OnTenantChanged(ChangeEventArgs e)
+    {
+        try
+        {
+            _selectedTenant = (string?)e.Value ?? "";
+            if (string.IsNullOrEmpty(_selectedTenant))
+            {
+                _epEmpleado = null;
+                _epHistorial = null;
+                return;
+            }
+            var config = (await Repo.GetEstructurasEndpointsAsync(_selectedTenant)).ToList();
+            var epIds = config.ToDictionary(c => c.Rol, c => c.EndpointID);
+            var allEps = (await Repo.GetAllEndpointsAsync()).ToList();
+            _epEmpleado = config.FirstOrDefault(c => c.Rol == "EMPLEADO") is not null
+                ? allEps.FirstOrDefault(e => e.EndpointID == config.First(c => c.Rol == "EMPLEADO").EndpointID)
+                : null;
+            _epHistorial = config.FirstOrDefault(c => c.Rol == "HISTORIAL") is not null
+                ? allEps.FirstOrDefault(e => e.EndpointID == config.First(c => c.Rol == "HISTORIAL").EndpointID)
+                : null;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+    }
+}
