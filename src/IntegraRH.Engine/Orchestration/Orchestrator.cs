@@ -279,6 +279,28 @@ public class Orchestrator
             estadoFinal = "FALLIDO";
             errorFinal  = "Ejecución cancelada.";
             _log.LogWarning("[Orchestrator] Interfaz {Nombre} cancelada.", iface.NombreInterface);
+            
+            // Task #4: Capturar ERROR_BATCH en Log_ErrorDiagnostico
+            var errorBatch = new LogErrorDiagnostico
+            {
+                LoteID = loteID,
+                InterfaceID = iface.InterfaceID,
+                TipoError = "ERROR_BATCH",
+                EstadoError = "EN_VIVO",
+                DetalleError = "Lote cancelado durante ejecución",
+                NombrePaso = "BATCH_SETUP",
+                Paso_OrdenEjecucion = 0,
+                FechaError = DateTime.UtcNow,
+                AccionRecomendada = "El lote fue cancelado; verificar si el servicio fue detenido"
+            };
+            
+            // Generar atajo para ERROR_BATCH
+            Helpers.AtajoGenerator.GenerarAtajo(
+                errorBatch,
+                loteID,
+                iface.InterfaceID);
+            
+            await _logger.InsertErrorDiagnosticoAsync(errorBatch, CancellationToken.None);
         }
         catch (Exception ex)
         {
@@ -286,6 +308,29 @@ public class Orchestrator
             errorFinal  = ex.Message;
             _log.LogError(ex, "[Orchestrator] Error en interfaz {Nombre}: {Msg}",
                 iface.NombreInterface, ex.Message);
+            
+            // Task #4: Capturar ERROR_BATCH en Log_ErrorDiagnostico
+            var errorBatch = new LogErrorDiagnostico
+            {
+                LoteID = loteID,
+                InterfaceID = iface.InterfaceID,
+                TipoError = "ERROR_BATCH",
+                EstadoError = "EN_VIVO",
+                DetalleError = $"Lote falló a nivel de batch: {ex.Message}",
+                NombrePaso = "BATCH_SETUP",
+                Paso_OrdenEjecucion = 0,
+                FechaError = DateTime.UtcNow,
+                AccionRecomendada = "Revisar logs de Orchestrator para diagnosticar el fallo de setup del lote",
+                StackTrace = ex.StackTrace
+            };
+            
+            // Generar atajo para ERROR_BATCH
+            Helpers.AtajoGenerator.GenerarAtajo(
+                errorBatch,
+                loteID,
+                iface.InterfaceID);
+            
+            await _logger.InsertErrorDiagnosticoAsync(errorBatch, CancellationToken.None);
         }
         finally
         {
@@ -421,7 +466,14 @@ public class Orchestrator
                 ctx.LoteID,
                 ctx.InterfaceID,
                 endpointID: step.EndpointID_Inbound,
-                paso: (int)(step.OrdenPaso * 10));
+                paso: (int)(step.OrdenPaso * 10),
+                paginasOK: result.PaginasOK,
+                paginasError: result.PaginasError,
+                totalPaginas: result.TotalPaginas ?? (result.PaginasOK + result.PaginasError),
+                auditRecibidos: result.Auditoria.Recibidos,
+                auditNuevos: result.Auditoria.Nuevos,
+                auditModificados: result.Auditoria.Modificados,
+                auditSinCambios: result.Auditoria.SinCambios);
             
             var errorId = await _logger.InsertErrorDiagnosticoAsync(errorDiag, ct);
             Helpers.AtajoGenerator.FinalizarAtajoConId(errorDiag);
@@ -513,7 +565,14 @@ public class Orchestrator
                     ctx.InterfaceID,
                     paso: (int?)(step.OrdenPaso * 10),
                     bloqueosValidacion: result.BloqueosValidacion,
-                    detalleRaiz: result.DetalleError);
+                    detalleRaiz: result.DetalleError,
+                    registrosEntrada: result.RegistrosEntrada,
+                    registrosSalida: result.RegistrosSalida,
+                    registrosDescartados: result.RegistrosDescartados,
+                    registrosNuevos: result.RegistrosNuevos,
+                    registrosModificados: result.RegistrosModificados,
+                    registrosSinCambios: result.RegistrosSinCambios,
+                    resumePaso: result.ResumenPaso);
                 
                 // DEBUG: Verificar que ContextoAtaljoJson se asignó
                 _log.LogInformation(
@@ -622,7 +681,10 @@ public class Orchestrator
                     ctx.LoteID,
                     ctx.InterfaceID,
                     endpointID: step.EndpointID_Outbound,
-                    paso: (int?)(step.OrdenPaso * 10));
+                    paso: (int?)(step.OrdenPaso * 10),
+                    enCola: enCola,
+                    enviados: enviados,
+                    falloResumen: falloResumen);
                 
                 await _logger.InsertErrorDiagnosticoAsync(errorDiag, ct);
             }

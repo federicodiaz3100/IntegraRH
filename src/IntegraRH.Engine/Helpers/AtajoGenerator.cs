@@ -23,7 +23,27 @@ public static class AtajoGenerator
         int? paso = null,
         int bloqueosValidacion = 0,
         string? detalleRaiz = null,
-        List<Dictionary<string, object>>? detallesBloqueos = null)
+        List<Dictionary<string, object>>? detallesBloqueos = null,
+        // TRANSFORM_FALLO específico: embudo completo
+        int? registrosEntrada = null,
+        int? registrosSalida = null,
+        int? registrosDescartados = null,
+        int? registrosNuevos = null,
+        int? registrosModificados = null,
+        int? registrosSinCambios = null,
+        string? resumePaso = null,
+        // INBOUND_FALLO específico: auditoría
+        int? paginasOK = null,
+        int? paginasError = null,
+        int? totalPaginas = null,
+        int? auditRecibidos = null,
+        int? auditNuevos = null,
+        int? auditModificados = null,
+        int? auditSinCambios = null,
+        // OUTBOUND_FALLO específico
+        int? enCola = null,
+        int? enviados = null,
+        string? falloResumen = null)
     {
         // Defaults
         error.EstadoAtajo = "NO_APLICA";
@@ -54,15 +74,16 @@ public static class AtajoGenerator
                 break;
 
             case "INBOUND_FALLO":
-                GenerarAtaljoInboundFallo(error, loteID, paso);
+                GenerarAtaljoInboundFallo(error, loteID, paso, paginasOK, paginasError, totalPaginas, auditRecibidos, auditNuevos, auditModificados, auditSinCambios);
                 break;
 
             case "TRANSFORM_FALLO":
-                GenerarAtaljoTransformFallo(error, loteID, paso, bloqueosValidacion, detalleRaiz, detallesBloqueos);
+                GenerarAtaljoTransformFallo(error, loteID, paso, bloqueosValidacion, detalleRaiz, detallesBloqueos,
+                    registrosEntrada, registrosSalida, registrosDescartados, registrosNuevos, registrosModificados, registrosSinCambios, resumePaso);
                 break;
 
             case "OUTBOUND_FALLO":
-                GenerarAtaljoOutboundFallo(error, loteID, paso);
+                GenerarAtaljoOutboundFallo(error, loteID, paso, enCola, enviados, falloResumen);
                 break;
 
             default:
@@ -201,10 +222,17 @@ public static class AtajoGenerator
         error.AccionRecomendada = "Ir a Integraciones para revisar estado de dependencia externa";
     }
 
-private static void GenerarAtaljoInboundFallo(
+    private static void GenerarAtaljoInboundFallo(
         LogErrorDiagnostico error,
         long loteID,
-        int? paso)
+        int? paso,
+        int? paginasOK = null,
+        int? paginasError = null,
+        int? totalPaginas = null,
+        int? auditRecibidos = null,
+        int? auditNuevos = null,
+        int? auditModificados = null,
+        int? auditSinCambios = null)
     {
         error.TipoAtajo = "INBOUND";
         error.EstadoAtajo = "DISPONIBLE";
@@ -215,11 +243,21 @@ private static void GenerarAtaljoInboundFallo(
         {
             loteID,
             paso,
+            paginasOK,
+            paginasError,
+            totalPaginas,
+            auditoria = new
+            {
+                recibidos = auditRecibidos,
+                nuevos = auditNuevos,
+                modificados = auditModificados,
+                sinCambios = auditSinCambios
+            },
             accion = "revisar_inbound"
         };
 
         error.ContextoAtajo_JSON = JsonSerializer.Serialize(contexto);
-        error.AccionRecomendada = $"Revisar paso de INBOUND (Paso {paso ?? 0}) y resolver el problema del endpoint";
+        error.AccionRecomendada = $"Revisar paso de INBOUND (Paso {paso ?? 0}) — {paginasError} página(s) fallaron de {totalPaginas}";
     }
 
     private static void GenerarAtaljoTransformFallo(
@@ -228,7 +266,14 @@ private static void GenerarAtaljoInboundFallo(
         int? paso,
         int bloqueosValidacion = 0,
         string? detalleRaiz = null,
-        List<Dictionary<string, object>>? detallesBloqueos = null)
+        List<Dictionary<string, object>>? detallesBloqueos = null,
+        int? registrosEntrada = null,
+        int? registrosSalida = null,
+        int? registrosDescartados = null,
+        int? registrosNuevos = null,
+        int? registrosModificados = null,
+        int? registrosSinCambios = null,
+        string? resumePaso = null)
     {
         error.TipoAtajo = "TRANSFORM";
         error.EstadoAtajo = "DISPONIBLE";
@@ -242,17 +287,30 @@ private static void GenerarAtaljoInboundFallo(
             bloqueosValidacion,
             detalleRaiz,
             detallesBloqueos = detallesBloqueos ?? new List<Dictionary<string, object>>(),
+            embudo = new
+            {
+                entrada = registrosEntrada,
+                salida = registrosSalida,
+                descartados = registrosDescartados,
+                nuevos = registrosNuevos,
+                modificados = registrosModificados,
+                sinCambios = registrosSinCambios
+            },
+            resumePaso,
             accion = "revisar_transform"
         };
 
         error.ContextoAtajo_JSON = JsonSerializer.Serialize(contexto);
-        error.AccionRecomendada = $"Revisar paso de TRANSFORM (Paso {paso ?? 0}) y resolver el problema de transformación";
+        error.AccionRecomendada = $"Revisar paso de TRANSFORM (Paso {paso ?? 0}) — entrada: {registrosEntrada ?? 0}, salida: {registrosSalida ?? 0}, descartados: {registrosDescartados ?? 0}";
     }
 
     private static void GenerarAtaljoOutboundFallo(
         LogErrorDiagnostico error,
         long loteID,
-        int? paso)
+        int? paso,
+        int? enCola = null,
+        int? enviados = null,
+        string? falloResumen = null)
     {
         error.TipoAtajo = "OUTBOUND";
         error.EstadoAtajo = "DISPONIBLE";
@@ -262,10 +320,13 @@ private static void GenerarAtaljoInboundFallo(
         {
             loteID,
             paso,
+            enCola,
+            enviados,
+            falloResumen,
             accion = "revisar_outbound"
         };
 
         error.ContextoAtajo_JSON = JsonSerializer.Serialize(contexto);
-        error.AccionRecomendada = "Revisar payloads del lote en la cola de salida";
+        error.AccionRecomendada = $"Revisar payloads del lote en la cola de salida — {enCola} en cola, {enviados} enviados";
     }
 }
